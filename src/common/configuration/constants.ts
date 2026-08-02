@@ -1,6 +1,9 @@
 import dotenv from 'dotenv';
+import path from 'path';
 
-dotenv.config();
+// Resolve relative to this file (not process.cwd()) so env vars load
+// correctly regardless of the directory the process was started from.
+dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
 export const CONSTANTS = {
   PORT: process.env.PORT || '3000',
