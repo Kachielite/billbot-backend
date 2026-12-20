@@ -8,7 +8,7 @@ const openai = new OpenAI({ apiKey: CONSTANTS.OPENAI_API_KEY });
 const RECEIPT_PROMPT = `You are a receipt parser. Extract the following fields from this receipt image and return valid JSON only — no markdown, no explanation, no code fences:
 {
   "amount": number or null,
-  "currency": "NGN" | "KES" | "GHS" | "ZAR" | null,
+  "currency": three-letter ISO 4217 code, like "NGN" or "USD", or null,
   "merchant": string or null,
   "description": string or null,
   "category": "rent" | "school_fees" | "food" | "transport" | "utilities" | "medical" | "other" | null,
@@ -19,7 +19,7 @@ If a field cannot be determined from the image, return null for that field.`;
 const PROOF_PROMPT = `You are a payment proof parser. This image is a screenshot of a bank transfer or mobile money confirmation. Extract the following fields and return valid JSON only — no markdown, no explanation, no code fences:
 {
   "amount": number or null,
-  "currency": "NGN" | "KES" | "GHS" | "ZAR" | null,
+  "currency": three-letter ISO 4217 code, like "NGN" or "USD", or null,
   "sender": string or null,
   "recipient": string or null,
   "reference": string or null,

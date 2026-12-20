@@ -15,7 +15,8 @@ import {
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
 import { generateInviteCode } from '@/common/utils/otp-generator';
-import { getCurrencySymbol } from '@/common/utils/currency';
+import { getCurrency, knownCurrency } from '@/common/utils/currency';
+import { IUserRepository } from '@/modules/users/users.repository';
 import { WebhookDispatcher } from '@/modules/webhooks/webhooks.dispatcher';
 
 export interface IGroupService {
@@ -48,6 +49,7 @@ class GroupService implements IGroupService {
     @inject('IGroupRepository') private groupRepository: IGroupRepository,
     @inject('IExpenseRepository') private expenseRepository: IExpenseRepository,
     @inject('IPoolRepository') private poolRepository: IPoolRepository,
+    @inject('IUserRepository') private userRepository: IUserRepository,
     @inject(WebhookDispatcher) private webhookDispatcher: WebhookDispatcher,
   ) {}
 
@@ -62,12 +64,14 @@ class GroupService implements IGroupService {
         existing = await this.groupRepository.findByInviteCode(inviteCode);
       }
 
+      const maker = await this.userRepository.findById(userId);
       const group = await this.groupRepository.create({
         id: uuidv4(),
         name: data.name,
         description: data.description ?? null,
         emoji: data.emoji ?? null,
         color: data.color ?? null,
+        currency: data.currency ?? knownCurrency(maker?.currency),
         inviteCode,
         createdBy: userId,
       });
@@ -185,17 +189,31 @@ class GroupService implements IGroupService {
         throw new ForbiddenException('Only admins can edit group details.');
       }
 
+      if (data.currency !== undefined && data.currency !== group.currency) {
+        const expenses = await this.expenseRepository.findAllByGroup(groupId);
+        if (expenses.length > 0) {
+          throw new BadRequestException(
+            'This group already has expenses, so its currency can’t change. Make a new group for another currency.',
+          );
+        }
+      }
+
       const updated = await this.groupRepository.update(groupId, {
         ...(data.name !== undefined && { name: data.name }),
         ...(data.description !== undefined && { description: data.description }),
         ...(data.emoji !== undefined && { emoji: data.emoji }),
         ...(data.color !== undefined && { color: data.color }),
+        ...(data.currency !== undefined && { currency: data.currency }),
       });
 
       logger.info(`Group ${groupId} updated successfully by user ${userId}`);
       return this.mapToDTO(updated);
     } catch (error) {
-      if (error instanceof ResourceNotFoundException || error instanceof ForbiddenException)
+      if (
+        error instanceof ResourceNotFoundException ||
+        error instanceof ForbiddenException ||
+        error instanceof BadRequestException
+      )
         throw error;
       logger.error(`Error updating group ${groupId}: ${error}`);
       throw new InternalServerException('Failed to update group.');
@@ -343,6 +361,7 @@ class GroupService implements IGroupService {
       description: string | null;
       emoji?: string | null;
       color?: string | null;
+      currency: string;
       inviteCode: string;
       createdBy: string | null;
       createdAt: Date;
@@ -352,6 +371,7 @@ class GroupService implements IGroupService {
     members?: IGroupDetail['members'],
     activePoolCount = 0,
   ): GroupResponseDTO {
+    const currency = getCurrency(group.currency);
     const netBalance = balance.totalOwedToMe - balance.totalOwed;
     return {
       id: group.id,
@@ -359,6 +379,7 @@ class GroupService implements IGroupService {
       description: group.description,
       emoji: group.emoji ?? null,
       color: group.color ?? null,
+      currency,
       invite_code: group.inviteCode,
       created_by: group.createdBy,
       created_at: group.createdAt,
@@ -368,7 +389,7 @@ class GroupService implements IGroupService {
         total_owed: balance.totalOwed,
         total_owed_to_me: balance.totalOwedToMe,
         net_balance: netBalance,
-        currency: getCurrencySymbol('NGN'),
+        currency: currency.symbol,
       },
       ...(members !== undefined && { members }),
     };

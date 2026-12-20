@@ -59,7 +59,7 @@ export class ReviewAccount {
   private create(email: string): Promise<IUser> {
     return this.db.transaction(async () => {
       const add = (name: string, address: string | null = null) =>
-        this.userRepository.create({ id: uuidv4(), name, email: address });
+        this.userRepository.create({ id: uuidv4(), name, email: address, currency: 'NGN' });
       const me = await add('Sam', email);
       const ada = await add('Ada');
       const chi = await add('Chi');

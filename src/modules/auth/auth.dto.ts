@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 export const GoogleAuthSchema = z.object({
   idToken: z.string().min(1, 'idToken is required'),
+  /** The phone's currency, for a new account. */
+  currency: z.string().max(5).nullable().optional(),
 });
 export type GoogleAuthDTO = z.infer<typeof GoogleAuthSchema>;
 
@@ -15,6 +17,7 @@ export const AppleAuthSchema = z.object({
     .nullable()
     .optional(),
   email: z.string().email().nullable().optional(),
+  currency: z.string().max(5).nullable().optional(),
 });
 export type AppleAuthDTO = z.infer<typeof AppleAuthSchema>;
 

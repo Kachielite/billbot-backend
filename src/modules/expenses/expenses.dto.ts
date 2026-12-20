@@ -1,12 +1,5 @@
 import { z } from 'zod';
-import { Currency, RecurrenceFrequency } from './expenses.enum';
-
-const SYMBOL_TO_CURRENCY: Record<string, Currency> = {
-  '₦': Currency.NGN,
-  KSh: Currency.KES,
-  'GH₵': Currency.GHS,
-  R: Currency.ZAR,
-};
+import { RecurrenceFrequency } from './expenses.enum';
 
 export const SplitEntrySchema = z.object({
   userId: z.string().uuid('Each split userId must be a valid UUID'),
@@ -21,12 +14,6 @@ export const CreateExpenseSchema = z
     paidBy: z.string().uuid('paidBy must be a valid UUID').optional(),
     /** UUID of a category from GET /v1/categories */
     categoryId: z.string().uuid('categoryId must be a valid UUID').optional(),
-    currency: z
-      .preprocess(
-        (v) => (typeof v === 'string' && SYMBOL_TO_CURRENCY[v] ? SYMBOL_TO_CURRENCY[v] : v),
-        z.nativeEnum(Currency),
-      )
-      .default(Currency.NGN),
     isRecurring: z.coerce.boolean().optional().default(false),
     recurrenceFrequency: z.nativeEnum(RecurrenceFrequency).optional(),
     recurrenceEndDate: z

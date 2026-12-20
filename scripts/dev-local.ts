@@ -31,9 +31,20 @@ async function call(who: string, method: string, path: string, body?: Record<str
   return json;
 }
 
-async function makeGroup(name: string, emoji: string, color: string, who: string[]) {
+async function makeGroup(
+  name: string,
+  emoji: string,
+  color: string,
+  who: string[],
+  currency?: string,
+) {
   const [first, ...rest] = who;
-  const group = await call(first, 'POST', '/groups', { name, emoji, color });
+  const group = await call(first, 'POST', '/groups', {
+    name,
+    emoji,
+    color,
+    ...(currency && { currency }),
+  });
   for (const p of rest) {
     await db.query('INSERT INTO group_members (group_id, user_id, role) VALUES ($1,$2,$3)', [
       group.id,
@@ -120,6 +131,18 @@ async function seed() {
   });
   await call('Tolu', 'POST', `/groups/${trip}/settlements`, { toUserId: ids.Bayo, amount: 6000 });
   await makeGroup('Book club', '📚', '#F5A823', ['Bayo', 'Musa']);
+  const away = await makeGroup('Lisbon', '✈️', '#145939', ['Musa', 'Tolu'], 'EUR');
+  await call('Musa', 'POST', `/groups/${away}/expenses`, {
+    amount: 85.5,
+    description: 'Dinner',
+    categoryId: cat.eating_out,
+  });
+  const home = await makeGroup('Flat', '🏠', '#1B7A48', ['Musa', 'Tolu']);
+  await call('Musa', 'POST', `/groups/${home}/expenses`, {
+    amount: 24000,
+    description: 'Light bill',
+    categoryId: cat.electricity,
+  });
   await call('Ada', 'POST', `/groups/${family}/reminders/${ids.Bayo}`);
 
   const invite = await call('Ada', 'POST', `/groups/${family}/invites`, {

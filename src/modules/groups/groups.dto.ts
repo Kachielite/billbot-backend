@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { isCurrency } from '@/common/utils/currency';
+
+const CurrencyCode = z.string().refine(isCurrency, 'Pick a currency from the list.');
 
 export const UpdateGroupSchema = z.object({
   name: z.string().min(1).max(100).optional(),
@@ -9,6 +12,7 @@ export const UpdateGroupSchema = z.object({
     .regex(/^#[0-9A-Fa-f]{6}$/, 'color must be a valid hex color (e.g. #FF5733)')
     .nullable()
     .optional(),
+  currency: CurrencyCode.optional(),
 });
 export type UpdateGroupDTO = z.infer<typeof UpdateGroupSchema>;
 
@@ -20,6 +24,7 @@ export const CreateGroupSchema = z.object({
     .string()
     .regex(/^#[0-9A-Fa-f]{6}$/, 'color must be a valid hex color (e.g. #FF5733)')
     .optional(),
+  currency: CurrencyCode.optional(),
 });
 export type CreateGroupDTO = z.infer<typeof CreateGroupSchema>;
 
@@ -47,6 +52,12 @@ export const GroupResponseSchema = z.object({
   description: z.string().nullable(),
   emoji: z.string().nullable(),
   color: z.string().nullable(),
+  currency: z.object({
+    id: z.number(),
+    code: z.string(),
+    symbol: z.string(),
+    decimals: z.number(),
+  }),
   invite_code: z.string(),
   created_by: z.string().nullable(),
   created_at: z.date(),

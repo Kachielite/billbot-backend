@@ -60,7 +60,6 @@ class ExpenseController extends BaseController {
    *               amount: { type: number }
    *               description: { type: string }
    *               categoryId: { type: string, format: uuid, description: 'UUID from GET /v1/categories' }
-   *               currency: { type: string, enum: [NGN, KES, GHS, ZAR], default: NGN }
    *               receipt: { type: string, format: binary }
    *               isRecurring: { type: boolean, default: false, description: 'Mark this expense as recurring' }
    *               recurrenceFrequency: { type: string, enum: [daily, weekly, biweekly, monthly, yearly], description: 'Required when isRecurring is true' }

@@ -161,6 +161,7 @@ class SettlementService implements ISettlementService {
     proofFile?: Express.Multer.File,
   ): Promise<ISettlementDTO> {
     const poolId = 'poolId' in scope ? scope.poolId : null;
+    const currency = (await this.groupRepository.findById(groupId))?.currency ?? 'NGN';
 
     if (fromUserId === data.toUserId) {
       logger.warn(`User ${fromUserId} attempted to settle with themselves`);
@@ -180,7 +181,7 @@ class SettlementService implements ISettlementService {
     // Check and save under one lock, so a double tap cannot record the payment twice
     const settlement = await this.db.transaction(async () => {
       await this.lock(scope);
-      await this.assertPaymentIsOwed(scope, fromUserId, data.toUserId, data.amount);
+      await this.assertPaymentIsOwed(scope, fromUserId, data.toUserId, data.amount, currency);
       return this.settlementRepository.create({
         id: uuidv4(),
         poolId,
@@ -188,7 +189,7 @@ class SettlementService implements ISettlementService {
         fromUser: fromUserId,
         toUser: data.toUserId,
         amount: data.amount.toString(),
-        currency: 'NGN',
+        currency,
         proofUrl,
         note: data.note ?? null,
       });
@@ -203,7 +204,7 @@ class SettlementService implements ISettlementService {
     this.logActivity(fromUserId, await this.tabForActivity(scope), 'settlement.submitted', {
       settlement_id: settlement.id,
       amount: data.amount.toString(),
-      currency: 'NGN',
+      currency,
       to_user_id: data.toUserId,
     });
 
@@ -213,7 +214,7 @@ class SettlementService implements ISettlementService {
         data.toUserId,
         'settlement.submitted',
         'Payment awaiting confirmation',
-        `You have a payment of ${formatMoney('NGN', data.amount)} waiting for your confirmation.`,
+        `You have a payment of ${formatMoney(currency, data.amount)} waiting for your confirmation.`,
         {
           action: 'confirm_settlement',
           settlement_id: settlement.id,
@@ -484,6 +485,7 @@ class SettlementService implements ISettlementService {
     fromUser: string,
     toUser: string,
     amount: number,
+    currency: string,
   ): Promise<void> {
     const [nets, pending] = await Promise.all([
       this.expenseRepository.getNetBalances(scope),
@@ -491,7 +493,7 @@ class SettlementService implements ISettlementService {
     ]);
     const where = 'poolId' in scope ? 'tab' : 'group';
     const sum = (list: ISettlement[]) => list.reduce((t, s) => t + parseFloat(s.amount), 0);
-    const format = (n: number) => formatMoney('NGN', n);
+    const format = (n: number) => formatMoney(currency, n);
 
     const owed = Math.max(0, -(nets.get(fromUser) ?? 0));
     const waiting = sum(pending.filter((s) => s.fromUser === fromUser));

@@ -20,10 +20,12 @@ export interface IAuthResult {
 
 export interface IGoogleAuthPayload {
   idToken: string;
+  currency?: string | null;
 }
 
 export interface IAppleAuthPayload {
   identityToken: string;
+  currency?: string | null;
   fullName?: {
     givenName?: string | null;
     familyName?: string | null;
