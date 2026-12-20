@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { addExpense, addTab, api, db, makeTab, makeUser, pay, startApp, stopApp } from './helpers';
+import {
+  TestUser,
+  addExpense,
+  addTab,
+  api,
+  db,
+  makeTab,
+  makeUser,
+  pay,
+  startApp,
+  stopApp,
+} from './helpers';
 
 before(startApp);
 after(stopApp);
@@ -88,21 +99,91 @@ describe('sign-in for App Review', () => {
     assert.equal((await signIn({ email: 'a@b.co', password })).status, 401);
   });
 
-  test('opens one account with a group to try, and starts fresh after it is deleted', async () => {
-    const first = (await signIn({ email: 'Review@Example.com ', password })).body.data;
-    const again = (await signIn({ email, password })).body.data;
-    assert.equal(first.user.id, again.user.id);
-    const user = { id: first.user.id, token: first.token };
-    const groups = (await api(user, 'GET', '/groups')).body.items;
-    assert.equal(groups.length, 1);
-    const path = `/groups/${groups[0].id}`;
-    assert.equal((await api(user, 'GET', `${path}/expenses`)).body.items.length, 5);
-    const { balances } = (await api(user, 'GET', `${path}/balances`)).body;
-    assert.ok(balances.length > 0, 'there is something to pay');
-    assert.equal((await api(user, 'DELETE', '/users/me')).status, 200);
-    const fresh = (await signIn({ email, password })).body.data;
-    assert.notEqual(fresh.user.id, user.id);
+  const open = async () => {
+    const { user, token } = (await signIn({ email: 'Review@Example.com ', password })).body.data;
+    return { id: user.id as string, token: token as string };
+  };
+  const groupsOf = async (user: TestUser) => (await api(user, 'GET', '/groups')).body.items;
+
+  test('opens one account with plenty to try', async () => {
+    const sam = await open();
+    assert.equal((await open()).id, sam.id);
+    const groups = await groupsOf(sam);
+    assert.deepEqual(groups.map((g: { name: string }) => g.name).sort(), [
+      'Dinner club',
+      'Family',
+      'Flatmates',
+      'Lisbon trip',
+    ]);
+
+    const toSam: Array<{ id: string }> = [];
+    const fromSam: unknown[] = [];
+    const owed: Record<string, Array<[string, string, number]>> = {};
+    for (const group of groups) {
+      const path = `/groups/${group.id}`;
+      for (const p of (await api(sam, 'GET', `${path}/settlements`)).body) {
+        if (p.status !== 'pending_verification') continue;
+        if (p.to_user === sam.id) toSam.push(p);
+        if (p.from_user === sam.id) fromSam.push(p);
+      }
+      owed[group.name] = (await api(sam, 'GET', `${path}/balances`)).body.balances.map(
+        (b: { from: { name: string }; to: { name: string }; amount: number }) => [
+          b.from.name,
+          b.to.name,
+          b.amount,
+        ],
+      );
+    }
+    assert.equal(toSam.length, 2, 'two people wait for Sam to say yes');
+    assert.equal(fromSam.length, 1, 'Sam waits for one person');
+    assert.deepEqual(owed['Dinner club'], [], 'one group is all even');
+    assert.ok(owed.Family.some(([from]) => from === 'Sam'));
+    assert.ok(owed.Flatmates.every(([, to]) => to === 'Sam'));
+    for (const p of toSam) {
+      assert.equal((await api(sam, 'POST', `/settlements/${p.id}/confirm`)).status, 200);
+    }
+    const { rows: repeating } = await db.query(
+      'SELECT next_occurrence_at > now() AS is_next FROM expenses WHERE created_by=$1 AND is_recurring',
+      [sam.id],
+    );
+    assert.deepEqual(repeating, [{ is_next: true }], 'one bill repeats');
+    assert.ok((await api(sam, 'GET', '/users/me/activities')).body.items.length > 10);
+    const news = (await api(sam, 'GET', '/notifications')).body.items;
+    assert.ok(news.length >= 4);
+
+    const { rows } = await db.query(
+      `SELECT count(*)::int n FROM expenses e JOIN expense_pools p ON p.id = e.pool_id
+       JOIN groups g ON g.id = p.group_id WHERE g.created_by = $1 AND e.created_at > now()`,
+      [sam.id],
+    );
+    assert.equal(rows[0].n, 0, 'nothing is dated in the future');
+  });
+
+  test('keeps what was done between sign-ins, and starts fresh after the account is deleted', async () => {
+    const sam = await open();
+    const trip = (await groupsOf(sam)).find((g: { name: string }) => g.name === 'Lisbon trip');
+    assert.equal((await api(sam, 'DELETE', `/groups/${trip.id}`)).status, 200);
+    assert.equal((await groupsOf(await open())).length, 3);
+    assert.equal((await api(sam, 'DELETE', '/users/me')).status, 200);
+    const fresh = await open();
+    assert.notEqual(fresh.id, sam.id);
+    assert.equal((await groupsOf(fresh)).length, 4);
     const { rows } = await db.query('SELECT count(*)::int n FROM users WHERE email=$1', [email]);
     assert.equal(rows[0].n, 1);
+    await api(fresh, 'DELETE', '/users/me');
+  });
+
+  test('swaps the first, smaller sample for this one, but never touches a real person’s group', async () => {
+    const sam = await makeUser('Sam');
+    await db.query('UPDATE users SET email=$1 WHERE id=$2', [email, sam.id]);
+    const ada = await makeUser('Ada');
+    const { groupId } = await makeTab([sam, ada]);
+    const names = async () =>
+      (await groupsOf(await open())).map((g: { name: string }) => g.name).sort();
+    assert.deepEqual(await names(), ['Family'], 'Ada has an email, so she is real');
+    await db.query('UPDATE users SET email=NULL WHERE id=$1', [ada.id]);
+    assert.equal((await names()).length, 4);
+    const { rows } = await db.query('SELECT 1 FROM groups WHERE id=$1', [groupId]);
+    assert.equal(rows.length, 0);
   });
 });
