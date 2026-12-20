@@ -2,6 +2,7 @@ import express from 'express';
 import { container } from 'tsyringe';
 import SettlementController from './settlements.controller';
 import SettlementPoolController from './settlements.pool-controller';
+import SettlementGroupController from './settlements.group-controller';
 import SettlementService from './settlements.service';
 import SettlementRepositoryImpl from './settlements.repository';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
@@ -22,4 +23,7 @@ export function registerSettlementDependencies(): void {
 
   const poolCtrl = container.resolve(SettlementPoolController);
   registerMount('/pools', poolCtrl.getRouter());
+
+  container.registerSingleton<SettlementGroupController>(SettlementGroupController);
+  registerMount('/groups', container.resolve(SettlementGroupController).getRouter());
 }

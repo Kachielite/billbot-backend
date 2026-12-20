@@ -2,14 +2,20 @@ import { inject, injectable } from 'tsyringe';
 import { IExpenseRepository } from '@/modules/expenses/expenses.repository';
 import { IPoolRepository } from '@/modules/pools/pools.repository';
 import { IGroupRepository } from '@/modules/groups/groups.repository';
+import NotificationService, {
+  INotificationService,
+} from '@/modules/notifications/notifications.service';
+import { INotificationRepository } from '@/modules/notifications/notifications.repository';
+import { IGeneralResponse } from '@/common/types/interface';
 import {
+  BadRequestException,
   ForbiddenException,
   InternalServerException,
   ResourceNotFoundException,
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
 import { ROUNDING_TOLERANCE } from '@/common/utils/money';
-import { getCurrencySymbol } from '@/common/utils/currency';
+import { formatMoney, getCurrencySymbol } from '@/common/utils/currency';
 
 export interface IBalanceEntry {
   from: { id: string; name: string };
@@ -45,6 +51,7 @@ export interface IBalanceService {
   getPoolBalances(poolId: string, userId: string): Promise<IBalanceResult>;
   getGroupBalances(groupId: string, userId: string): Promise<IBalanceResult>;
   getUserBalanceSummary(userId: string): Promise<IUserBalanceSummary>;
+  remind(groupId: string, fromUser: string, debtor: string): Promise<IGeneralResponse<null>>;
 }
 
 @injectable()
@@ -53,6 +60,8 @@ class BalanceService implements IBalanceService {
     @inject('IExpenseRepository') private expenseRepository: IExpenseRepository,
     @inject('IPoolRepository') private poolRepository: IPoolRepository,
     @inject('IGroupRepository') private groupRepository: IGroupRepository,
+    @inject(NotificationService) private notificationService: INotificationService,
+    @inject('INotificationRepository') private notificationRepository: INotificationRepository,
   ) {}
 
   async getPoolBalances(poolId: string, userId: string): Promise<IBalanceResult> {
@@ -258,6 +267,29 @@ class BalanceService implements IBalanceService {
       logger.error(`Error calculating balance summary for user ${userId}: ${error}`);
       throw new InternalServerException('Failed to calculate balance summary.');
     }
+  }
+
+  async remind(groupId: string, fromUser: string, debtor: string): Promise<IGeneralResponse<null>> {
+    const { balances } = await this.getGroupBalances(groupId, fromUser);
+    const debt = balances.find((b) => b.from.id === debtor && b.to.id === fromUser);
+    if (!debt) throw new BadRequestException("They don't owe you anything in this group.");
+
+    const today = new Date().toISOString().slice(0, 10);
+    const key = `nudge:${groupId}:${fromUser}:${debtor}:${today}`;
+    if (await this.notificationRepository.hasReminderBeenSent(key)) {
+      throw new BadRequestException(`You already reminded ${debt.from.name} today.`);
+    }
+    await this.notificationRepository.markReminderSent(key);
+
+    const amount = formatMoney('NGN', debt.amount);
+    await this.notificationService.notify(
+      debtor,
+      'general',
+      `Time to pay ${debt.to.name}`,
+      `You owe ${debt.to.name} ${amount}.`,
+      { action: 'pay', group_id: groupId, to_user: fromUser, amount: debt.amount.toString() },
+    );
+    return { success: true, message: 'Reminder sent.', data: null };
   }
 
   private simplifyDebts(

@@ -11,6 +11,7 @@ export interface IUserService {
   updateMe(userId: string, data: UpdateUserDTO): Promise<UserResponseDTO>;
   updateAvatar(userId: string, file: Express.Multer.File): Promise<UserResponseDTO>;
   searchUsers(userId: string, query: string): Promise<UserResponseDTO[]>;
+  deleteMe(userId: string): Promise<{ success: boolean; message: string }>;
 }
 
 @injectable()
@@ -76,6 +77,12 @@ class UserService implements IUserService {
       logger.error(`Error searching users for ${userId}: ${error}`);
       throw new InternalServerException('Failed to search users.');
     }
+  }
+
+  async deleteMe(userId: string): Promise<{ success: boolean; message: string }> {
+    logger.info(`User ${userId} is deleting their account`);
+    await this.userRepository.erase(userId);
+    return { success: true, message: 'Account deleted.' };
   }
 
   private mapToDTO(user: {

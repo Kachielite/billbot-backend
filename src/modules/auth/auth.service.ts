@@ -103,7 +103,8 @@ class AuthService implements IAuthService {
       });
 
       const appleId = applePayload.sub;
-      const email = payload.email || applePayload.email || null;
+      // Only the address Apple signed. One sent by the client could be anyone's.
+      const email = applePayload.email || null;
 
       // Build name from fullName (only on first login)
       let name = 'BillBot User';

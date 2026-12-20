@@ -1,14 +1,15 @@
 import { inject, injectable } from 'tsyringe';
-import { and, eq, desc, inArray } from 'drizzle-orm';
+import { and, eq, desc, isNull, or, sql } from 'drizzle-orm';
 import Database from '@/common/lib/database';
 import { SettlementSchema } from './settlements.schema';
-import { ExpensePoolSchema } from '@/modules/pools/pools.schema';
+import { MoneyScope } from '@/modules/expenses/expenses.repository';
 import { ISettlement } from './settlements.interface';
 
 export interface ISettlementRepository {
   create(data: {
     id: string;
-    poolId: string;
+    poolId: string | null;
+    groupId: string;
     fromUser: string;
     toUser: string;
     amount: string;
@@ -19,7 +20,11 @@ export interface ISettlementRepository {
   findById(id: string): Promise<ISettlement | null>;
   findByPool(poolId: string): Promise<ISettlement[]>;
   findByGroup(groupId: string): Promise<ISettlement[]>;
-  findPendingByPool(poolId: string): Promise<ISettlement[]>;
+  /**
+   * Payments still to be confirmed. A tab's include payments for its whole group, which may
+   * cover the same debt.
+   */
+  findPending(scope: MoneyScope): Promise<ISettlement[]>;
   /** Confirms or disputes a payment. Returns null if someone already did. */
   resolve(
     id: string,
@@ -37,7 +42,8 @@ class SettlementRepositoryImpl implements ISettlementRepository {
 
   async create(data: {
     id: string;
-    poolId: string;
+    poolId: string | null;
+    groupId: string;
     fromUser: string;
     toUser: string;
     amount: string;
@@ -68,30 +74,29 @@ class SettlementRepositoryImpl implements ISettlementRepository {
   }
 
   async findByGroup(groupId: string): Promise<ISettlement[]> {
-    const pools = await this.db.client
-      .select({ id: ExpensePoolSchema.id })
-      .from(ExpensePoolSchema)
-      .where(eq(ExpensePoolSchema.groupId, groupId));
-    if (pools.length === 0) return [];
-    const poolIds = pools.map((p) => p.id);
     const rows = await this.db.client
       .select()
       .from(SettlementSchema)
-      .where(inArray(SettlementSchema.poolId, poolIds))
+      .where(eq(SettlementSchema.groupId, groupId))
       .orderBy(desc(SettlementSchema.createdAt));
     return rows as unknown as ISettlement[];
   }
 
-  async findPendingByPool(poolId: string): Promise<ISettlement[]> {
+  async findPending(scope: MoneyScope): Promise<ISettlement[]> {
+    const relevant =
+      'groupId' in scope
+        ? eq(SettlementSchema.groupId, scope.groupId)
+        : or(
+            eq(SettlementSchema.poolId, scope.poolId),
+            and(
+              isNull(SettlementSchema.poolId),
+              sql`${SettlementSchema.groupId} = (SELECT group_id FROM expense_pools WHERE id = ${scope.poolId})`,
+            ),
+          );
     const rows = await this.db.client
       .select()
       .from(SettlementSchema)
-      .where(
-        and(
-          eq(SettlementSchema.poolId, poolId),
-          eq(SettlementSchema.status, 'pending_verification'),
-        ),
-      );
+      .where(and(relevant, eq(SettlementSchema.status, 'pending_verification')));
     return rows as unknown as ISettlement[];
   }
 

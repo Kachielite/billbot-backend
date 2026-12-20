@@ -12,12 +12,11 @@ import NotificationService, {
 } from '@/modules/notifications/notifications.service';
 import Database from '@/common/lib/database';
 import logger from '@/common/lib/logger';
-import { getCurrencySymbol } from '@/common/utils/currency';
+import { formatMoney } from '@/common/utils/currency';
 import { ROUNDING_TOLERANCE, splitEqually } from '@/common/utils/money';
-import { monthOfTab, renameTabForMonth } from '@/common/utils/month-tab';
+import { isTabForMonth, monthOfTab, renameTabForMonth } from '@/common/utils/month-tab';
 
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // check every hour
-const MONTH_TAB_WINDOW_MS = 60 * 24 * 60 * 60 * 1000; // tells this November's tab from last year's
 
 @injectable()
 export class RecurringExpenseScheduler {
@@ -110,7 +109,7 @@ export class RecurringExpenseScheduler {
       parent_id: template.id,
     });
 
-    const amount = `${getCurrencySymbol(template.currency)}${parseFloat(template.amount).toLocaleString('en-NG')}`;
+    const amount = formatMoney(template.currency, template.amount);
     for (const m of members) {
       if (m.userId === paidBy) continue;
       await this.notificationService.notify(
@@ -138,10 +137,7 @@ export class RecurringExpenseScheduler {
 
     const { pools } = await this.poolRepository.findByGroup(home.groupId, 1000, 0);
     for (const pool of pools) {
-      const isThisMonth =
-        monthOfTab(pool.name) === dueAt.getUTCMonth() &&
-        Math.abs(pool.createdAt.getTime() - dueAt.getTime()) < MONTH_TAB_WINDOW_MS;
-      if (!isThisMonth || pool.status !== 'active') continue;
+      if (!isTabForMonth(pool, dueAt)) continue;
       if (await this.poolRepository.getMember(pool.id, template.paidBy as string)) return pool;
     }
 

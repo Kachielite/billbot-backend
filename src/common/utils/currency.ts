@@ -29,3 +29,8 @@ export function getCurrencyById(id: number): ICurrency | undefined {
 export function getCurrencySymbol(code: string): string {
   return getCurrency(code).symbol;
 }
+
+/** Money the way people write it, for messages: whole units with commas. */
+export function formatMoney(code: string, amount: number | string): string {
+  return getCurrencySymbol(code) + Math.round(Number(amount)).toLocaleString('en-NG');
+}

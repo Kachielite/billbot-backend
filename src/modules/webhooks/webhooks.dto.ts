@@ -11,6 +11,7 @@ const VALID_EVENTS = [
   'pool.deleted',
   'pool.archived',
   'expense.created',
+  'expense.updated',
   'expense.deleted',
   'settlement.submitted',
   'settlement.confirmed',

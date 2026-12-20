@@ -35,3 +35,23 @@ export function renameTabForMonth(name: string, date: Date): string {
     .replace(/^[a-z]+/i, (old) => (old === old.toUpperCase() ? month.toUpperCase() : month))
     .replace(/\d{4}/, String(date.getUTCFullYear()));
 }
+
+const SAME_YEAR_WINDOW_MS = 60 * 24 * 60 * 60 * 1000; // tells this November's tab from last year's
+
+/** Whether this is the open tab for the month that `date` falls in. */
+export function isTabForMonth(
+  tab: { name: string; status: string; createdAt: Date },
+  date: Date,
+): boolean {
+  return (
+    tab.status === 'active' &&
+    monthOfTab(tab.name) === date.getUTCMonth() &&
+    Math.abs(tab.createdAt.getTime() - date.getTime()) < SAME_YEAR_WINDOW_MS
+  );
+}
+
+/** What to call a new month's tab, in the style the group already uses. */
+export function nameForMonth(existing: Array<{ name: string }>, date: Date): string {
+  const previous = existing.find((tab) => monthOfTab(tab.name) !== null);
+  return renameTabForMonth(previous?.name ?? 'December 2026', date);
+}

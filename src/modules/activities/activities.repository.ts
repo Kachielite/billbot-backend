@@ -3,6 +3,7 @@ import { eq, and, gte, lte, desc, inArray, sql } from 'drizzle-orm';
 import Database from '@/common/lib/database';
 import { ActivitySchema } from './activities.schema';
 import { ExpensePoolSchema, PoolMemberSchema } from '@/modules/pools/pools.schema';
+import { GroupSchema } from '@/modules/groups/groups.schema';
 import { UserSchema } from '@/modules/users/users.schema';
 import { IActivityEnriched } from './activities.interface';
 
@@ -102,10 +103,13 @@ class ActivityRepositoryImpl implements IActivityRepository {
         actorAvatarUrl: UserSchema.avatarUrl,
         poolId: ActivitySchema.poolId,
         poolName: ExpensePoolSchema.name,
+        groupId: GroupSchema.id,
+        groupName: GroupSchema.name,
       })
       .from(ActivitySchema)
       .leftJoin(UserSchema, eq(UserSchema.id, ActivitySchema.actorId))
       .leftJoin(ExpensePoolSchema, eq(ExpensePoolSchema.id, ActivitySchema.poolId))
+      .leftJoin(GroupSchema, eq(GroupSchema.id, ExpensePoolSchema.groupId))
       .where(condition)
       .orderBy(desc(ActivitySchema.createdAt))
       .limit(limit)
@@ -118,6 +122,7 @@ class ActivityRepositoryImpl implements IActivityRepository {
         ? { id: r.actorId, name: r.actorName ?? '', avatar_url: r.actorAvatarUrl ?? null }
         : null,
       pool: r.poolId && r.poolName ? { id: r.poolId, name: r.poolName } : null,
+      group: r.groupId && r.groupName ? { id: r.groupId, name: r.groupName } : null,
       metadata: r.metadata as Record<string, unknown> | null,
       created_at: r.createdAt,
     }));

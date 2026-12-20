@@ -1,31 +1,20 @@
 import { inject, injectable } from 'tsyringe';
 import express, { Request, Response, NextFunction } from 'express';
-import multer from 'multer';
 import {
   BaseController,
   Controller,
   Delete,
   Get,
+  Patch,
   Post,
 } from '@/common/decorators/controller.decorator';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import ExpenseService, { IExpenseService } from './expenses.service';
-import { CreateExpenseSchema, CreateExpenseDTO } from './expenses.dto';
+import { UpdateExpenseSchema, UpdateExpenseDTO } from './expenses.dto';
+import { receiveExpense, upload } from './expenses.upload';
 import { IAuthenticatedRequest } from '@/common/types/interface';
 import { BadRequestException } from '@/common/exception';
 import { validateImageMagicBytes } from '@/common/utils/file-validator';
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
-  fileFilter: (_req, file, cb) => {
-    if (['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only JPEG, PNG, and WebP images are allowed'));
-    }
-  },
-});
 
 /**
  * @swagger
@@ -121,46 +110,9 @@ class ExpenseController extends BaseController {
    */
   @Post('/:poolId/expenses', { statusCode: 201 })
   async createExpense(req: Request, res: Response, next: NextFunction) {
-    upload.single('receipt')(req, res, async (err) => {
-      if (err) return next(new BadRequestException(err.message));
-
-      try {
-        if (req.file && !validateImageMagicBytes(req.file.buffer, req.file.mimetype)) {
-          return next(new BadRequestException('File content does not match the declared type.'));
-        }
-
-        let rawSplits: unknown = undefined;
-        if (req.body.splits) {
-          try {
-            rawSplits = JSON.parse(req.body.splits as string);
-          } catch {
-            return next(new BadRequestException('splits must be a valid JSON array.'));
-          }
-        }
-
-        const parsed = CreateExpenseSchema.safeParse({
-          ...req.body,
-          amount: Number(req.body.amount),
-          splits: rawSplits,
-        });
-        if (!parsed.success) {
-          return next(
-            new BadRequestException(parsed.error.errors[0]?.message || 'Validation failed'),
-          );
-        }
-
-        const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
-        const result = await this.expenseService.createExpense(
-          req.params['poolId'] as string,
-          userId,
-          parsed.data as CreateExpenseDTO,
-          req.file,
-        );
-        res.status(201).json(result);
-      } catch (e) {
-        next(e);
-      }
-    });
+    receiveExpense(req, res, next, (userId, data, file) =>
+      this.expenseService.createExpense(req.params['poolId'] as string, userId, data, file),
+    );
   }
 
   /**
@@ -364,6 +316,26 @@ class ExpenseController extends BaseController {
   async getExpense(req: Request) {
     const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
     return this.expenseService.getExpense(req.params['expenseId'] as string, userId);
+  }
+
+  /**
+   * @swagger
+   * /pools/{poolId}/expenses/{expenseId}:
+   *   patch:
+   *     tags: [Expenses]
+   *     summary: Change an expense
+   *     description: Payer or creator only. The money cannot change once someone has paid towards it.
+   *     security:
+   *       - bearerAuth: []
+   */
+  @Patch('/:poolId/expenses/:expenseId', { validate: UpdateExpenseSchema })
+  async updateExpense(req: Request) {
+    const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
+    return this.expenseService.updateExpense(
+      req.params['expenseId'] as string,
+      userId,
+      req.body as UpdateExpenseDTO,
+    );
   }
 
   /**

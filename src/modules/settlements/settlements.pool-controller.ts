@@ -1,25 +1,10 @@
 import { inject, injectable } from 'tsyringe';
 import express, { NextFunction, Request, Response } from 'express';
-import multer from 'multer';
 import { BaseController, Controller, Get, Post } from '@/common/decorators/controller.decorator';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import SettlementService, { ISettlementService } from './settlements.service';
-import { CreateSettlementSchema, CreateSettlementDTO } from './settlements.dto';
+import { receivePayment } from './settlements.upload';
 import { IAuthenticatedRequest } from '@/common/types/interface';
-import { BadRequestException } from '@/common/exception';
-import { validateImageMagicBytes } from '@/common/utils/file-validator';
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only JPEG, PNG, and WebP images are allowed'));
-    }
-  },
-});
 
 /**
  * @swagger
@@ -85,35 +70,9 @@ class SettlementPoolController extends BaseController {
    */
   @Post('/:poolId/settlements', { statusCode: 201 })
   async createSettlement(req: Request, res: Response, next: NextFunction) {
-    upload.single('proof')(req, res, async (err) => {
-      if (err) return next(new BadRequestException(err.message));
-      if (req.file && !validateImageMagicBytes(req.file.buffer, req.file.mimetype)) {
-        return next(new BadRequestException('File content does not match the declared type.'));
-      }
-
-      try {
-        const parsed = CreateSettlementSchema.safeParse({
-          ...req.body,
-          amount: Number(req.body.amount),
-        });
-        if (!parsed.success) {
-          return next(
-            new BadRequestException(parsed.error.errors[0]?.message || 'Validation failed'),
-          );
-        }
-
-        const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
-        const result = await this.settlementService.createSettlement(
-          req.params['poolId'] as string,
-          userId,
-          parsed.data as CreateSettlementDTO,
-          req.file,
-        );
-        res.status(201).json(result);
-      } catch (e) {
-        next(e);
-      }
-    });
+    receivePayment(req, res, next, (userId, data, file) =>
+      this.settlementService.createSettlement(req.params['poolId'] as string, userId, data, file),
+    );
   }
 
   /**

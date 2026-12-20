@@ -1,8 +1,9 @@
 import { inject, injectable } from 'tsyringe';
-import express, { Request } from 'express';
-import { BaseController, Controller, Get } from '@/common/decorators/controller.decorator';
+import express, { NextFunction, Request, Response } from 'express';
+import { BaseController, Controller, Get, Post } from '@/common/decorators/controller.decorator';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import ExpenseService, { IExpenseService } from './expenses.service';
+import { receiveExpense } from './expenses.upload';
 import { IAuthenticatedRequest } from '@/common/types/interface';
 
 /**
@@ -19,6 +20,23 @@ class ExpenseGroupController extends BaseController {
     @inject(ExpenseService) private readonly expenseService: IExpenseService,
   ) {
     super(router);
+  }
+
+  /**
+   * @swagger
+   * /groups/{groupId}/expenses:
+   *   post:
+   *     tags: [Expenses]
+   *     summary: Add an expense to this month's tab
+   *     description: Opens the month's tab if needed. Takes the same form as a tab expense.
+   *     security:
+   *       - bearerAuth: []
+   */
+  @Post('/:groupId/expenses', { statusCode: 201 })
+  async createExpense(req: Request, res: Response, next: NextFunction) {
+    receiveExpense(req, res, next, (userId, data, file) =>
+      this.expenseService.createGroupExpense(req.params['groupId'] as string, userId, data, file),
+    );
   }
 
   /**

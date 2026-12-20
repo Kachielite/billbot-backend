@@ -2,6 +2,7 @@ export interface IExpense {
   id: string;
   poolId: string;
   paidBy: string | null;
+  createdBy: string | null;
   amount: string;
   currency: string;
   description: string | null;

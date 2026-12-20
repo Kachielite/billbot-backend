@@ -1,6 +1,7 @@
 import { inject, injectable } from 'tsyringe';
-import { and, eq, ilike, inArray, ne, or } from 'drizzle-orm';
+import { and, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import Database from '@/common/lib/database';
+import { ROUNDING_TOLERANCE } from '@/common/utils/money';
 import { UserSchema } from './users.schema';
 import { IUser, ICreateUser, IUpdateUser } from './users.interface';
 import { GroupMemberSchema } from '@/modules/groups/groups.schema';
@@ -17,6 +18,11 @@ export interface IUserRepository {
   findByAppleId(appleId: string): Promise<IUser | null>;
   update(id: string, data: IUpdateUser): Promise<IUser>;
   searchRelatedUsers(userId: string, query: string): Promise<IUser[]>;
+  /**
+   * Removes everything that identifies a person. Their expenses stay, under a placeholder name,
+   * because other people's balances depend on them. They leave every group where they are even.
+   */
+  erase(userId: string): Promise<void>;
 }
 
 @injectable()
@@ -106,6 +112,49 @@ class UserRepositoryImpl implements IUserRepository {
       .where(eq(UserSchema.id, id))
       .returning();
     return row as unknown as IUser;
+  }
+
+  async erase(userId: string): Promise<void> {
+    await this.db.transaction(async () => {
+      const run = (query: ReturnType<typeof sql>) => this.db.client.execute(query);
+      const { rows } = await run(sql`
+        SELECT m.group_id, COALESCE(SUM(
+          CASE WHEN s.settled OR s.owed_by = e.paid_by THEN 0
+               WHEN e.paid_by = ${userId} THEN s.amount_remaining
+               WHEN s.owed_by = ${userId} THEN -s.amount_remaining ELSE 0 END), 0)::float AS net
+        FROM group_members m
+        LEFT JOIN expense_pools p ON p.group_id = m.group_id
+        LEFT JOIN expenses e ON e.pool_id = p.id
+        LEFT JOIN expense_splits s ON s.expense_id = e.id
+        WHERE m.user_id = ${userId} GROUP BY m.group_id`);
+      // Someone else has to be able to run each group
+      await run(sql`
+        UPDATE group_members g SET role = 'admin'
+        WHERE (g.group_id, g.user_id) IN (
+          SELECT DISTINCT ON (o.group_id) o.group_id, o.user_id FROM group_members o
+          JOIN group_members me ON me.group_id = o.group_id AND me.user_id = ${userId}
+          WHERE o.user_id <> ${userId} AND NOT EXISTS (
+            SELECT 1 FROM group_members a
+            WHERE a.group_id = o.group_id AND a.role = 'admin' AND a.user_id <> ${userId})
+          ORDER BY o.group_id, o.joined_at)`);
+      await run(sql`UPDATE group_members SET role = 'member' WHERE user_id = ${userId}`);
+      for (const { group_id, net } of rows as Array<{ group_id: string; net: number }>) {
+        if (Math.abs(net) > ROUNDING_TOLERANCE) continue;
+        await run(sql`DELETE FROM pool_members WHERE user_id = ${userId}
+          AND pool_id IN (SELECT id FROM expense_pools WHERE group_id = ${group_id})`);
+        await run(
+          sql`DELETE FROM group_members WHERE user_id = ${userId} AND group_id = ${group_id}`,
+        );
+      }
+      await run(sql`UPDATE expenses SET is_recurring = false, next_occurrence_at = NULL
+        WHERE paid_by = ${userId} AND is_recurring`);
+      await run(sql`DELETE FROM sessions WHERE user_id = ${userId}`);
+      await run(sql`DELETE FROM device_tokens WHERE user_id = ${userId}`);
+      await run(sql`DELETE FROM notification_preferences WHERE user_id = ${userId}`);
+      await run(sql`DELETE FROM notifications WHERE user_id = ${userId}`);
+      await run(sql`UPDATE users SET name = 'Someone who left', email = NULL, phone = NULL,
+        avatar_url = NULL, google_id = NULL, apple_id = NULL WHERE id = ${userId}`);
+    });
   }
 
   async searchRelatedUsers(userId: string, query: string): Promise<IUser[]> {

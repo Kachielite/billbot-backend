@@ -28,4 +28,4 @@ export NODE_ENV=test
 export OPENAI_API_KEY=test ONESIGNAL_APP_ID= ONESIGNAL_REST_API_KEY= RESEND_API_KEY= SMTP_USER= SMTP_PASS=
 export CLOUDINARY_CLOUD_NAME= CLOUDINARY_API_KEY= CLOUDINARY_API_SECRET=
 
-node -r reflect-metadata -r ts-node/register/transpile-only -r tsconfig-paths/register --test --test-reporter=spec tests/*.test.ts
+node -r reflect-metadata -r ts-node/register/transpile-only -r tsconfig-paths/register --test --test-concurrency=1 --test-reporter=spec tests/*.test.ts

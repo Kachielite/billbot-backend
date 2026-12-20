@@ -56,7 +56,7 @@ class WebhookController extends BaseController {
    *                 type: array
    *                 items:
    *                   type: string
-   *                   enum: [group.created, member.invited, member.joined, member.removed, pool.created, pool.settled, pool.member_added, expense.created, expense.deleted, settlement.submitted, settlement.confirmed, settlement.disputed]
+   *                   enum: [group.created, member.invited, member.joined, member.removed, pool.created, pool.settled, pool.member_added, expense.created, expense.updated, expense.deleted, settlement.submitted, settlement.confirmed, settlement.disputed]
    *     responses:
    *       '201':
    *         description: Webhook registered. Secret returned once — store it immediately.

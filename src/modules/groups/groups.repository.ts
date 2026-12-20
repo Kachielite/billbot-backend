@@ -32,6 +32,7 @@ export interface IGroupRepository {
   ): Promise<{ groups: IGroupWithMemberCount[]; total: number }>;
   delete(id: string): Promise<void>;
   addMember(groupId: string, userId: string, role?: string): Promise<IGroupMember>;
+  /** Also takes them out of the group's tabs, so future bills are not split with them. */
   removeMember(groupId: string, userId: string): Promise<void>;
   getMember(groupId: string, userId: string): Promise<IGroupMember | null>;
   updateMemberRole(groupId: string, userId: string, role: string): Promise<IGroupMember>;
@@ -160,6 +161,9 @@ class GroupRepositoryImpl implements IGroupRepository {
   }
 
   async removeMember(groupId: string, userId: string): Promise<void> {
+    await this.db.client.execute(
+      sql`DELETE FROM pool_members WHERE user_id = ${userId} AND pool_id IN (SELECT id FROM expense_pools WHERE group_id = ${groupId})`,
+    );
     await this.db.client
       .delete(GroupMemberSchema)
       .where(and(eq(GroupMemberSchema.groupId, groupId), eq(GroupMemberSchema.userId, userId)));
