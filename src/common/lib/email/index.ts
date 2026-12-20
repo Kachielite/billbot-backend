@@ -23,7 +23,7 @@ class EmailService {
 
     try {
       await this.transporter.sendMail({
-        from: `"BillBot" <${CONSTANTS.SMTP_USER}>`,
+        from: `"All Even" <${CONSTANTS.SMTP_USER}>`,
         to,
         subject,
         html,

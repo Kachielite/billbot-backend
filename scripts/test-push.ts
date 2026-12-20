@@ -22,7 +22,7 @@ const target = playerId ? { include_player_ids: [playerId] } : { included_segmen
 const body = {
   app_id: APP_ID,
   ...target,
-  headings: { en: '🔔 BillBot test push' },
+  headings: { en: '🔔 All Even test push' },
   contents: { en: '✅ If you see this, push notifications are working!' },
   data: { type: 'general', action: 'test' },
 };

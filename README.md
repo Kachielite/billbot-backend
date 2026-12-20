@@ -1,6 +1,6 @@
-# BillBot Backend
+# All Even Backend
 
-REST API for BillBot — a shared expense splitting and settlement platform for African users managing communal financial obligations (family bills, group trips, rent, school fees).
+REST API for All Even — a shared expense splitting and settlement platform for African users managing communal financial obligations (family bills, group trips, rent, school fees).
 
 ## Tech Stack
 
@@ -190,7 +190,7 @@ The algorithm works by pairing the biggest debtor with the biggest creditor, set
 
 ### Settlements
 
-Settlements are how members actually pay each other back. There are no in-app payments — the payer makes a real bank transfer (via Opay, bank app, etc.) and then uploads a screenshot inside BillBot as proof. The payee reviews the screenshot and either confirms or disputes it.
+Settlements are how members actually pay each other back. There are no in-app payments — the payer makes a real bank transfer (via Opay, bank app, etc.) and then uploads a screenshot inside All Even as proof. The payee reviews the screenshot and either confirms or disputes it.
 
 | Method | Route | What it does |
 |---|---|---|
@@ -215,7 +215,7 @@ pending_verification
 
 ### Webhooks
 
-Webhooks let external services (a WhatsApp bot, an SMS service, a notification server) receive real-time events from BillBot without polling the API.
+Webhooks let external services (a WhatsApp bot, an SMS service, a notification server) receive real-time events from All Even without polling the API.
 
 | Method | Route | What it does |
 |---|---|---|
@@ -240,7 +240,7 @@ Webhooks let external services (a WhatsApp bot, an SMS service, a notification s
 | `settlement.confirmed` | The payee confirms the payment |
 | `settlement.disputed` | The payee disputes the proof |
 
-Every webhook `POST` includes an `X-BillBot-Signature` header — an HMAC-SHA256 signature of the request body using your secret. Verify this on your server to confirm the request is genuinely from BillBot.
+Every webhook `POST` includes an `X-BillBot-Signature` header — an HMAC-SHA256 signature of the request body using your secret. Verify this on your server to confirm the request is genuinely from All Even.
 
 If your endpoint does not return HTTP 200, delivery is retried up to 3 times: after 1 minute, 5 minutes, and 30 minutes. All delivery attempts are logged in the database.
 

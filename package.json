@@ -1,7 +1,7 @@
 {
   "name": "billbot-backend",
   "version": "1.0.0",
-  "description": "BillBot — shared expense splitting and settlement platform",
+  "description": "All Even — shared expense splitting and settlement platform",
   "main": "dist/index.js",
   "scripts": {
     "dev": "nodemon --exec ts-node -r tsconfig-paths/register src/index.ts",

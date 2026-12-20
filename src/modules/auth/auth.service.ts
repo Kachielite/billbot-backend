@@ -66,7 +66,7 @@ class AuthService implements IAuthService {
         logger.info(`Creating new user account via Google sign-in for email: ${email}`);
         user = await this.userRepository.create({
           id: uuidv4(),
-          name: name || 'BillBot User',
+          name: name || 'All Even User',
           email,
           avatarUrl: picture || null,
           googleId,
@@ -110,7 +110,7 @@ class AuthService implements IAuthService {
       const email = applePayload.email || null;
 
       // Build name from fullName (only on first login)
-      let name = 'BillBot User';
+      let name = 'All Even User';
       if (payload.fullName) {
         const { givenName, familyName } = payload.fullName;
         const parts = [givenName, familyName].filter(Boolean);
