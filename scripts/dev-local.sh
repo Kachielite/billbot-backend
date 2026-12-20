@@ -27,6 +27,7 @@ export DATABASE_URL="postgresql://dev@127.0.0.1:$DB_PORT/billbot_dev"
 export NODE_ENV=development PORT="${PORT:-3055}"
 # Blank out real credentials so this can never reach outside services.
 export OPENAI_API_KEY=dev ONESIGNAL_APP_ID= ONESIGNAL_REST_API_KEY= RESEND_API_KEY= SMTP_USER= SMTP_PASS=
+export REVIEW_EMAIL=review@example.com REVIEW_PASSWORD=practice-only
 export CLOUDINARY_CLOUD_NAME= CLOUDINARY_API_KEY= CLOUDINARY_API_SECRET=
 
 node -r reflect-metadata -r ts-node/register/transpile-only -r tsconfig-paths/register scripts/dev-local.ts

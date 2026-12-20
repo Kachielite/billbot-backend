@@ -37,6 +37,7 @@ export interface IExpenseRepository {
     recurrenceEndDate?: Date | null;
     recurrenceParentId?: string | null;
     nextOccurrenceAt?: Date | null;
+    createdAt?: Date;
   }): Promise<IExpense>;
   update(
     id: string,
@@ -48,7 +49,7 @@ export interface IExpenseRepository {
     paidBy: string,
     shares: Array<{ userId: string; amount: string }>,
   ): Promise<void>;
-  hasPaymentsWaiting(groupId: string): Promise<boolean>;
+  hasPaymentsWaiting(groupId: string, poolId?: string): Promise<boolean>;
   findById(id: string): Promise<IExpense | null>;
   findByPool(
     poolId: string,
@@ -161,6 +162,7 @@ class ExpenseRepositoryImpl implements IExpenseRepository {
     recurrenceEndDate?: Date | null;
     recurrenceParentId?: string | null;
     nextOccurrenceAt?: Date | null;
+    createdAt?: Date;
   }): Promise<IExpense> {
     const [row] = await this.db.client.insert(ExpenseSchema).values(data).returning();
     return row as unknown as IExpense;
@@ -208,7 +210,7 @@ class ExpenseRepositoryImpl implements IExpenseRepository {
 
   async update(
     id: string,
-    data: Partial<Pick<IExpense, 'amount' | 'description' | 'categoryId' | 'paidBy'>>,
+    data: Partial<Pick<IExpense, 'amount' | 'description' | 'categoryId' | 'paidBy' | 'poolId'>>,
   ): Promise<IExpense> {
     const [row] = await this.db.client
       .update(ExpenseSchema)
@@ -218,9 +220,10 @@ class ExpenseRepositoryImpl implements IExpenseRepository {
     return row as unknown as IExpense;
   }
 
-  async hasPaymentsWaiting(groupId: string): Promise<boolean> {
+  async hasPaymentsWaiting(groupId: string, poolId?: string): Promise<boolean> {
     const { rows } = await this.db.client.execute(
-      sql`SELECT 1 FROM settlements WHERE group_id = ${groupId} AND status = 'pending_verification' LIMIT 1`,
+      sql`SELECT 1 FROM settlements WHERE group_id = ${groupId} AND status = 'pending_verification'
+        ${poolId ? sql`AND pool_id = ${poolId}` : sql``} LIMIT 1`,
     );
     return rows.length > 0;
   }

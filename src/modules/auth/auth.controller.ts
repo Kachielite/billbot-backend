@@ -3,7 +3,14 @@ import express, { Request } from 'express';
 import { BaseController, Controller, Get, Post } from '@/common/decorators/controller.decorator';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import AuthService, { IAuthService } from './auth.service';
-import { GoogleAuthSchema, GoogleAuthDTO, AppleAuthSchema, AppleAuthDTO } from './auth.dto';
+import {
+  GoogleAuthSchema,
+  GoogleAuthDTO,
+  AppleAuthSchema,
+  AppleAuthDTO,
+  ReviewAuthSchema,
+  ReviewAuthDTO,
+} from './auth.dto';
 import { IAuthenticatedRequest } from '@/common/types/interface';
 import { IUserRepository } from '@/modules/users/users.repository';
 
@@ -139,6 +146,25 @@ class AuthController extends BaseController {
     const payload = req.body as AppleAuthDTO;
     const result = await this.authService.appleSignIn(payload);
     return { success: true, data: result };
+  }
+
+  /**
+   * @swagger
+   * /auth/review:
+   *   post:
+   *     tags: [Auth]
+   *     summary: Sign in as the App Review test account
+   *     description: Only works while REVIEW_EMAIL and REVIEW_PASSWORD are set on the server.
+   *     responses:
+   *       '200':
+   *         description: Authentication successful
+   *       '401':
+   *         $ref: '#/components/responses/Unauthorized'
+   */
+  @Post('/review', { validate: ReviewAuthSchema })
+  async reviewSignIn(req: Request) {
+    const { email, password } = req.body as ReviewAuthDTO;
+    return { success: true, data: await this.authService.reviewSignIn(email, password) };
   }
 
   /**

@@ -89,6 +89,8 @@ jobs:
             APPLE_BUNDLE_ID=${{ secrets.APPLE_BUNDLE_ID }}
             APP_BASE_URL=${{ secrets.APP_BASE_URL }}
             FRONTEND_ORIGIN=${{ secrets.FRONTEND_ORIGIN }}
+            REVIEW_EMAIL=${{ secrets.REVIEW_EMAIL }}
+            REVIEW_PASSWORD=${{ secrets.REVIEW_PASSWORD }}
             SMTP_USER=${{ secrets.SMTP_USER }}
             SMTP_PASS=${{ secrets.SMTP_PASS }}
             ONESIGNAL_APP_ID=${{ secrets.ONESIGNAL_APP_ID }}

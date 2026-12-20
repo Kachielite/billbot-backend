@@ -286,7 +286,9 @@ class ExpenseService implements IExpenseService {
     }
 
     const updated = await this.db.transaction(async () => {
-      await this.poolRepository.lock(found.poolId);
+      const home = await this.poolRepository.findById(found.poolId);
+      if (data.poolId && home) await this.poolRepository.lockGroup(home.groupId);
+      else await this.poolRepository.lock(found.poolId);
       const expense = await this.expenseRepository.findById(expenseId);
       if (!expense) throw new ResourceNotFoundException('Expense not found.');
 
@@ -298,9 +300,12 @@ class ExpenseService implements IExpenseService {
         const shares = await this.newShares(expense, amount, paidBy, data.splits);
         await this.expenseRepository.replaceShares(expenseId, paidBy, shares);
       }
+      const isMoving = !!data.poolId && data.poolId !== expense.poolId;
+      if (isMoving) await this.checkMove(expense, data.poolId as string, userId);
       return this.expenseRepository.update(expenseId, {
         amount: amount.toString(),
         paidBy,
+        ...(isMoving && { poolId: data.poolId }),
         ...(data.description !== undefined && { description: data.description }),
         ...(data.categoryId !== undefined && { categoryId: data.categoryId }),
       });
@@ -324,6 +329,31 @@ class ExpenseService implements IExpenseService {
   }
 
   /** The shares after a change, refusing if money has already moved because of this expense. */
+  /** Debts are counted across the group, so a move never changes what anyone owes. */
+  private async checkMove(expense: IExpense, poolId: string, userId: string): Promise<void> {
+    const [from, to] = await Promise.all([
+      this.poolRepository.findById(expense.poolId),
+      this.poolRepository.findById(poolId),
+    ]);
+    if (!from || !to || from.groupId !== to.groupId) {
+      throw new BadRequestException('Pick a folder in the same group.');
+    }
+    if (await this.expenseRepository.hasPaymentsWaiting(from.groupId, from.id)) {
+      throw new BadRequestException(
+        'A payment for this folder is waiting to be confirmed. Sort that out first.',
+      );
+    }
+    const inFolder = new Set((await this.poolRepository.getMembers(poolId)).map((m) => m.userId));
+    if (!inFolder.has(userId)) throw new ForbiddenException('You aren’t in that folder.');
+    const shares = await this.expenseRepository.getSplitsByExpense(expense.id);
+    const needed = [expense.paidBy, ...shares.map((s) => s.owedBy)];
+    const missing = needed.find((id): id is string => !!id && !inFolder.has(id));
+    if (missing) {
+      const person = await this.userRepository.findById(missing);
+      throw new BadRequestException(`${person?.name ?? 'Someone'} isn’t in that folder.`);
+    }
+  }
+
   private async newShares(
     expense: IExpense,
     amount: number,

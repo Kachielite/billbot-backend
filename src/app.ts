@@ -30,6 +30,8 @@ class App {
   }
 
   private initiateMiddleware(): void {
+    // nginx sits in front, so without this every visitor shares one rate limit
+    this.app.set('trust proxy', 'loopback, linklocal, uniquelocal');
     this.app.use(express.json());
     this.app.use(express.urlencoded({ extended: true }));
     this.app.use(helmet());

@@ -1,9 +1,10 @@
-import { inject, injectable } from 'tsyringe';
+import { delay, inject, injectable } from 'tsyringe';
 import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import appleSignin from 'apple-signin-auth';
 import { IAuthRepository } from './auth.repository';
+import { ReviewAccount } from './review-account';
 import { IUserRepository } from '@/modules/users/users.repository';
 import { IAuthResult, IGoogleAuthPayload, IAppleAuthPayload } from './auth.interface';
 import { CONSTANTS } from '@/common/configuration/constants';
@@ -23,6 +24,7 @@ const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 export interface IAuthService {
   googleSignIn(payload: IGoogleAuthPayload): Promise<IAuthResult>;
   appleSignIn(payload: IAppleAuthPayload): Promise<IAuthResult>;
+  reviewSignIn(email: string, password: string): Promise<IAuthResult>;
   logout(token: string): Promise<{ message: string }>;
 }
 
@@ -31,6 +33,7 @@ class AuthService implements IAuthService {
   constructor(
     @inject('IAuthRepository') private authRepository: IAuthRepository,
     @inject('IUserRepository') private userRepository: IUserRepository,
+    @inject(delay(() => ReviewAccount)) private reviewAccount: ReviewAccount,
   ) {}
 
   async googleSignIn(payload: IGoogleAuthPayload): Promise<IAuthResult> {
@@ -158,6 +161,23 @@ class AuthService implements IAuthService {
       logger.error(`Apple sign-in error: ${error}`);
       throw new InternalServerException('Apple sign-in failed.');
     }
+  }
+
+  async reviewSignIn(email: string, password: string): Promise<IAuthResult> {
+    const { user, isNewUser } = await this.reviewAccount.open(email, password);
+    const session = await this.createSession(user.id);
+    logger.info(`Review sign-in for user ${user.id} (new: ${isNewUser})`);
+    return {
+      token: session.token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email ?? null,
+        avatar_url: user.avatarUrl ?? null,
+        created_at: user.createdAt,
+      },
+      isNewUser,
+    };
   }
 
   async logout(token: string): Promise<{ message: string }> {

@@ -9,7 +9,13 @@ import { UserSchema } from '@/modules/users/users.schema';
 import { eq, and, gt } from 'drizzle-orm';
 
 // Deny-by-default: all /v1 routes require auth unless explicitly listed here.
-const PUBLIC_PATHS = ['/v1/auth/google', '/v1/auth/apple', '/api-docs', '/health'];
+const PUBLIC_PATHS = [
+  '/v1/auth/google',
+  '/v1/auth/apple',
+  '/v1/auth/review',
+  '/api-docs',
+  '/health',
+];
 
 @injectable()
 class AuthenticationMiddleware {
