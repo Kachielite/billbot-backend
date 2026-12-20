@@ -16,6 +16,8 @@ export interface ICreateUser {
   email?: string | null;
   phone?: string | null;
   avatarUrl?: string | null;
+  /** Dollars when not given. */
+  currency?: string;
   googleId?: string | null;
   appleId?: string | null;
 }

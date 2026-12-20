@@ -158,6 +158,8 @@ class PoolService implements IPoolService {
         throw new ForbiddenException('You are not a member of this group.');
       }
 
+      const group = await this.groupRepository.findById(groupId);
+      const currency = getCurrencySymbol(group?.currency ?? 'NGN');
       const offset = (page - 1) * limit;
       const { pools, total } = await this.poolRepository.findByGroup(groupId, limit, offset);
       const poolIds = pools.map((p) => p.id);
@@ -183,7 +185,7 @@ class PoolService implements IPoolService {
               total_owed: bal.totalOwed,
               total_owed_to_me: bal.totalOwedToMe,
               net_balance: bal.totalOwedToMe - bal.totalOwed,
-              currency: getCurrencySymbol('NGN'),
+              currency,
             },
           };
         }),

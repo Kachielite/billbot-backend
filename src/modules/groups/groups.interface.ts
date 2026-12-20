@@ -4,6 +4,8 @@ export interface IGroup {
   description: string | null;
   emoji: string | null;
   color: string | null;
+  /** Everything in the group is in this currency. */
+  currency: string;
   inviteCode: string;
   createdBy: string | null;
   createdAt: Date;
@@ -26,6 +28,7 @@ export interface ICreateGroup {
   description?: string | null;
   emoji?: string | null;
   color?: string | null;
+  currency: string;
   inviteCode: string;
   createdBy: string;
 }

@@ -1,6 +1,7 @@
 import { inject, injectable } from 'tsyringe';
 import { and, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import Database from '@/common/lib/database';
+import { DEFAULT_CURRENCY } from '@/common/utils/currency';
 import { ROUNDING_TOLERANCE } from '@/common/utils/money';
 import { UserSchema } from './users.schema';
 import { IUser, ICreateUser, IUpdateUser } from './users.interface';
@@ -38,6 +39,7 @@ class UserRepositoryImpl implements IUserRepository {
         email: data.email ?? null,
         phone: data.phone ?? null,
         avatarUrl: data.avatarUrl ?? null,
+        currency: data.currency ?? DEFAULT_CURRENCY,
         googleId: data.googleId ?? null,
         appleId: data.appleId ?? null,
       })

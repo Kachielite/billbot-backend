@@ -20,6 +20,7 @@ export interface IGroupRepository {
       description: string | null;
       emoji: string | null;
       color: string | null;
+      currency: string;
     }>,
   ): Promise<IGroup>;
   findById(id: string): Promise<IGroup | null>;
@@ -56,6 +57,7 @@ class GroupRepositoryImpl implements IGroupRepository {
       description: string | null;
       emoji: string | null;
       color: string | null;
+      currency: string;
     }>,
   ): Promise<IGroup> {
     const [row] = await this.db.client

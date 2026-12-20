@@ -98,9 +98,7 @@ class ExpenseService implements IExpenseService {
     data: CreateExpenseDTO,
     file?: Express.Multer.File,
   ): Promise<ExpenseResponseDTO> {
-    logger.info(
-      `Creating expense in pool ${poolId} by user ${userId}, amount: ${data.amount} ${data.currency}`,
-    );
+    logger.info(`Creating expense in pool ${poolId} by user ${userId}, amount: ${data.amount}`);
     try {
       const pool = await this.poolRepository.findById(poolId);
       if (!pool) {
@@ -113,6 +111,9 @@ class ExpenseService implements IExpenseService {
         logger.warn(`User ${userId} is not a member of pool ${poolId}`);
         throw new ForbiddenException('You are not a member of this pool.');
       }
+
+      const group = await this.groupRepository.findById(pool.groupId);
+      const currency = group?.currency ?? 'NGN';
 
       // Validate categoryId if provided
       let category: { id: string; name: string; emoji: string } | null = null;
@@ -159,7 +160,7 @@ class ExpenseService implements IExpenseService {
             paidBy,
             createdBy: userId,
             amount: data.amount.toString(),
-            currency: data.currency,
+            currency,
             description: data.description ?? null,
             categoryId: data.categoryId ?? null,
             receiptUrl,
@@ -181,7 +182,7 @@ class ExpenseService implements IExpenseService {
       this.logActivity(userId, poolId, 'expense.created', {
         expense_id: expense.id,
         amount: data.amount,
-        currency: data.currency,
+        currency,
         description: data.description ?? null,
         category: category ? { id: category.id, name: category.name, emoji: category.emoji } : null,
       });
@@ -196,13 +197,13 @@ class ExpenseService implements IExpenseService {
             m.userId,
             'expense.created',
             `New expense in ${pool.name}`,
-            `${nameOf(userId)} added a ${formatMoney(data.currency, data.amount)} expense${paidNote}${data.description ? `: ${data.description}` : ''}.`,
+            `${nameOf(userId)} added a ${formatMoney(currency, data.amount)} expense${paidNote}${data.description ? `: ${data.description}` : ''}.`,
             {
               expense_id: expense.id,
               pool_id: poolId,
               group_id: pool.groupId,
               amount: data.amount.toString(),
-              currency: data.currency,
+              currency,
               description: data.description ?? null,
             },
           )

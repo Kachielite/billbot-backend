@@ -129,8 +129,11 @@ class BalanceService implements IBalanceService {
         });
       }
 
+      const group = await this.groupRepository.findById(pool.groupId);
+      const currency = getCurrencySymbol(group?.currency ?? 'NGN');
+
       // Simplify debts using greedy algorithm
-      const balances = this.simplifyDebts(nets, memberMap);
+      const balances = this.simplifyDebts(nets, memberMap, currency);
       const total_amount = expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0);
       const outstanding = Math.round(balances.reduce((sum, b) => sum + b.amount, 0) * 100) / 100;
       const amount_collected = Math.max(0, total_amount - outstanding);
@@ -212,10 +215,11 @@ class BalanceService implements IBalanceService {
         });
       }
 
+      const currency = getCurrencySymbol(group.currency);
       const poolMemberMap = new Map(
         members.map((m) => [m.user_id, { userId: m.user_id, name: m.name }]),
       );
-      const balances = this.simplifyDebts(nets, poolMemberMap);
+      const balances = this.simplifyDebts(nets, poolMemberMap, currency);
       const total_amount = expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0);
       const outstanding = Math.round(balances.reduce((sum, b) => sum + b.amount, 0) * 100) / 100;
       const amount_collected = Math.max(0, total_amount - outstanding);
@@ -281,7 +285,8 @@ class BalanceService implements IBalanceService {
     }
     await this.notificationRepository.markReminderSent(key);
 
-    const amount = formatMoney('NGN', debt.amount);
+    const group = await this.groupRepository.findById(groupId);
+    const amount = formatMoney(group?.currency ?? 'NGN', debt.amount);
     await this.notificationService.notify(
       debtor,
       'general',
@@ -295,6 +300,7 @@ class BalanceService implements IBalanceService {
   private simplifyDebts(
     nets: Map<string, number>,
     memberMap: Map<string, { userId: string; name: string }>,
+    currency: string,
   ): IBalanceEntry[] {
     const creditors: Array<{ id: string; amount: number }> = [];
     const debtors: Array<{ id: string; amount: number }> = [];
@@ -322,7 +328,7 @@ class BalanceService implements IBalanceService {
         from: { id: d.id, name: memberMap.get(d.id)?.name || d.id },
         to: { id: c.id, name: memberMap.get(c.id)?.name || c.id },
         amount: Math.round(settled * 100) / 100,
-        currency: getCurrencySymbol('NGN'),
+        currency,
       });
 
       c.amount -= settled;

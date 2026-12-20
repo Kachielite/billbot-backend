@@ -14,6 +14,7 @@ import {
   UnAuthorizedException,
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
+import { knownCurrency } from '@/common/utils/currency';
 import { generateToken } from '@/common/utils/otp-generator';
 
 const googleClient = new OAuth2Client(CONSTANTS.GOOGLE_CLIENT_ID);
@@ -69,6 +70,7 @@ class AuthService implements IAuthService {
           name: name || 'All Even User',
           email,
           avatarUrl: picture || null,
+          currency: knownCurrency(payload.currency),
           googleId,
         });
         isNewUser = true;
@@ -137,6 +139,7 @@ class AuthService implements IAuthService {
           name,
           email: email || null,
           avatarUrl: null,
+          currency: knownCurrency(payload.currency),
           appleId,
         });
         isNewUser = true;
