@@ -53,6 +53,7 @@ export const UpdateExpenseSchema = z.object({
   categoryId: z.string().uuid('categoryId must be a valid UUID').nullable().optional(),
   paidBy: z.string().uuid('paidBy must be a valid UUID').optional(),
   splits: z.array(SplitEntrySchema).min(1).optional(),
+  poolId: z.string().uuid('poolId must be a valid UUID').optional(),
 });
 
 export type UpdateExpenseDTO = z.infer<typeof UpdateExpenseSchema>;

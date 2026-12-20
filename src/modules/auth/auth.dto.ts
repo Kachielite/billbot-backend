@@ -17,3 +17,9 @@ export const AppleAuthSchema = z.object({
   email: z.string().email().nullable().optional(),
 });
 export type AppleAuthDTO = z.infer<typeof AppleAuthSchema>;
+
+export const ReviewAuthSchema = z.object({
+  email: z.string().min(1).max(255),
+  password: z.string().min(1).max(255),
+});
+export type ReviewAuthDTO = z.infer<typeof ReviewAuthSchema>;
