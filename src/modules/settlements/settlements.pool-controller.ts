@@ -42,9 +42,9 @@ class SettlementPoolController extends BaseController {
    * /pools/{poolId}/settlements:
    *   post:
    *     tags: [Settlements]
-   *     summary: Submit a settlement with proof of payment
+   *     summary: Submit a settlement, optionally with proof of payment
    *     description: |
-   *       Payer uploads proof of bank transfer. Creates settlement with status 'pending_verification'.
+   *       Payer records a bank transfer, with an optional proof image. Creates settlement with status 'pending_verification'.
    *       Proof image is stored on Supabase Storage. AI parses the proof non-blockingly.
    *     security:
    *       - bearerAuth: []
@@ -59,7 +59,7 @@ class SettlementPoolController extends BaseController {
    *         multipart/form-data:
    *           schema:
    *             type: object
-   *             required: [toUserId, amount, proof]
+   *             required: [toUserId, amount]
    *             properties:
    *               toUserId: { type: string, format: uuid }
    *               amount: { type: number }
@@ -87,8 +87,7 @@ class SettlementPoolController extends BaseController {
   async createSettlement(req: Request, res: Response, next: NextFunction) {
     upload.single('proof')(req, res, async (err) => {
       if (err) return next(new BadRequestException(err.message));
-      if (!req.file) return next(new BadRequestException('Proof of payment image is required.'));
-      if (!validateImageMagicBytes(req.file.buffer, req.file.mimetype)) {
+      if (req.file && !validateImageMagicBytes(req.file.buffer, req.file.mimetype)) {
         return next(new BadRequestException('File content does not match the declared type.'));
       }
 

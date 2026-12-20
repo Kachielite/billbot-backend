@@ -12,7 +12,6 @@ import NotificationService, {
   INotificationService,
 } from '@/modules/notifications/notifications.service';
 import { uploadFile } from '@/common/lib/storage';
-import { parseSettlementProof } from '@/common/lib/ai-parser';
 import {
   BadRequestException,
   ForbiddenException,
@@ -20,6 +19,8 @@ import {
   ResourceNotFoundException,
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
+import Database from '@/common/lib/database';
+import { ROUNDING_TOLERANCE } from '@/common/utils/money';
 import { getCurrencySymbol } from '@/common/utils/currency';
 
 export interface ISettlementService {
@@ -27,7 +28,7 @@ export interface ISettlementService {
     poolId: string,
     fromUserId: string,
     data: CreateSettlementDTO,
-    proofFile: Express.Multer.File,
+    proofFile?: Express.Multer.File,
   ): Promise<ISettlementDTO>;
   listSettlements(poolId: string, userId: string): Promise<ISettlementDTO[]>;
   getSettlement(settlementId: string, userId: string): Promise<ISettlementDTO>;
@@ -48,6 +49,7 @@ class SettlementService implements ISettlementService {
     @inject(WebhookDispatcher) private webhookDispatcher: WebhookDispatcher,
     @inject('IActivityRepository') private activityRepository: IActivityRepository,
     @inject(NotificationService) private notificationService: INotificationService,
+    @inject(Database) private db: Database,
   ) {}
 
   private logActivity(
@@ -65,7 +67,7 @@ class SettlementService implements ISettlementService {
     poolId: string,
     fromUserId: string,
     data: CreateSettlementDTO,
-    proofFile: Express.Multer.File,
+    proofFile?: Express.Multer.File,
   ): Promise<ISettlementDTO> {
     logger.info(
       `Create settlement in pool ${poolId} from user ${fromUserId} to ${data.toUserId}, amount: ${data.amount}`,
@@ -94,31 +96,30 @@ class SettlementService implements ISettlementService {
         throw new BadRequestException('Cannot settle with yourself.');
       }
 
-      // Upload proof (always store, parse is non-blocking)
-      const proofPath = `settlements/${poolId}/${uuidv4()}-${proofFile.originalname}`;
       let proofUrl: string | null = null;
-      try {
-        logger.info(`Uploading settlement proof for pool ${poolId}`);
-        proofUrl = await uploadFile('billbot', proofPath, proofFile.buffer, proofFile.mimetype);
-        logger.info(`Settlement proof uploaded successfully`);
-      } catch (err) {
-        logger.warn(`Failed to upload settlement proof: ${err}`);
+      if (proofFile) {
+        const proofPath = `settlements/${poolId}/${uuidv4()}-${proofFile.originalname}`;
+        try {
+          proofUrl = await uploadFile('billbot', proofPath, proofFile.buffer, proofFile.mimetype);
+        } catch (err) {
+          logger.warn(`Failed to upload settlement proof: ${err}`);
+        }
       }
 
-      // Non-blocking AI parse of proof
-      parseSettlementProof(proofFile.buffer, proofFile.mimetype).catch((err) =>
-        logger.warn(`Settlement proof parse failed: ${err}`),
-      );
-
-      const settlement = await this.settlementRepository.create({
-        id: uuidv4(),
-        poolId,
-        fromUser: fromUserId,
-        toUser: data.toUserId,
-        amount: data.amount.toString(),
-        currency: 'NGN',
-        proofUrl,
-        note: data.note ?? null,
+      // Check and save under one lock, so a double tap cannot record the payment twice
+      const settlement = await this.db.transaction(async () => {
+        await this.poolRepository.lock(poolId);
+        await this.assertPaymentIsOwed(poolId, fromUserId, data.toUserId, data.amount);
+        return this.settlementRepository.create({
+          id: uuidv4(),
+          poolId,
+          fromUser: fromUserId,
+          toUser: data.toUserId,
+          amount: data.amount.toString(),
+          currency: 'NGN',
+          proofUrl,
+          note: data.note ?? null,
+        });
       });
 
       this.webhookDispatcher.dispatch(pool.groupId, 'settlement.submitted', {
@@ -235,21 +236,26 @@ class SettlementService implements ISettlementService {
         throw new BadRequestException(`Settlement is already ${settlement.status}.`);
       }
 
-      await this.settlementRepository.update(settlementId, {
-        status: 'settled',
-        confirmedAt: new Date(),
+      await this.db.transaction(async () => {
+        if (settlement.poolId) await this.poolRepository.lock(settlement.poolId);
+        const resolved = await this.settlementRepository.resolve(settlementId, {
+          status: 'settled',
+          confirmedAt: new Date(),
+        });
+        if (!resolved) throw new BadRequestException('Settlement has already been handled.');
+
+        if (settlement.poolId && settlement.fromUser && settlement.toUser) {
+          await this.markSplitsAsSettled(
+            settlement.poolId,
+            settlement.fromUser,
+            settlement.toUser,
+            parseFloat(settlement.amount),
+          );
+          await this.clearCancelledDebts(settlement.poolId);
+        }
       });
 
-      // Cascade-settle splits: fromUser's splits first, then propagate credits through intermediaries
       if (settlement.poolId && settlement.fromUser && settlement.toUser) {
-        logger.info(`Cascade-settling splits for settlement ${settlementId}`);
-        await this.markSplitsAsSettled(
-          settlement.poolId,
-          settlement.fromUser,
-          settlement.toUser,
-          parseFloat(settlement.amount),
-        );
-
         const pool = await this.poolRepository.findById(settlement.poolId);
         if (pool) {
           this.webhookDispatcher.dispatch(pool.groupId, 'settlement.confirmed', {
@@ -329,10 +335,11 @@ class SettlementService implements ISettlementService {
         throw new BadRequestException(`Settlement is already ${settlement.status}.`);
       }
 
-      await this.settlementRepository.update(settlementId, {
+      const resolved = await this.settlementRepository.resolve(settlementId, {
         status: 'disputed',
         disputedReason: data.reason,
       });
+      if (!resolved) throw new BadRequestException('Settlement has already been handled.');
 
       let disputeGroupId: string | null = null;
       if (settlement.poolId) {
@@ -405,8 +412,53 @@ class SettlementService implements ISettlementService {
     };
   }
 
+  /** Rejects payments beyond what is owed, counting payments still awaiting confirmation. */
+  private async assertPaymentIsOwed(
+    poolId: string,
+    fromUser: string,
+    toUser: string,
+    amount: number,
+  ): Promise<void> {
+    const [nets, pending] = await Promise.all([
+      this.expenseRepository.getNetBalances(poolId),
+      this.settlementRepository.findPendingByPool(poolId),
+    ]);
+    const sum = (list: ISettlement[]) => list.reduce((t, s) => t + parseFloat(s.amount), 0);
+    const format = (n: number) =>
+      getCurrencySymbol('NGN') + n.toLocaleString('en-NG', { maximumFractionDigits: 2 });
+
+    const owed = Math.max(0, -(nets.get(fromUser) ?? 0));
+    const waiting = sum(pending.filter((s) => s.fromUser === fromUser));
+    if (owed <= ROUNDING_TOLERANCE) {
+      throw new BadRequestException("You don't owe anything in this tab.");
+    }
+    if (amount > owed - waiting + ROUNDING_TOLERANCE) {
+      throw new BadRequestException(
+        waiting > 0
+          ? `You owe ${format(owed)} in this tab, and ${format(waiting)} you already paid is waiting to be confirmed.`
+          : `You only owe ${format(owed)} in this tab.`,
+      );
+    }
+
+    const owedToThem = Math.max(0, nets.get(toUser) ?? 0);
+    const onItsWay = sum(pending.filter((s) => s.toUser === toUser));
+    if (amount > owedToThem - onItsWay + ROUNDING_TOLERANCE) {
+      throw new BadRequestException(
+        `That person is only owed ${format(Math.max(0, owedToThem - onItsWay))} more in this tab.`,
+      );
+    }
+  }
+
+  /** Once everyone is even overall, closes debts that only cancel each other out. */
+  private async clearCancelledDebts(poolId: string): Promise<void> {
+    const nets = await this.expenseRepository.getNetBalances(poolId);
+    if ([...nets.values()].every((net) => Math.abs(net) <= ROUNDING_TOLERANCE)) {
+      await this.expenseRepository.settleAllSplits(poolId);
+    }
+  }
+
   // Cascade split settlement:
-  // 1. Greedily settle ALL of fromUser's unsettled splits (oldest first, partial support)
+  // 1. Settle fromUser's splits: what they owe toUser first, then the rest, oldest first
   // 2. For each non-toUser creditor that received credit, cascade-settle their own debts
   // 3. Cascade toUser's excess (physical payment minus directly matched splits)
   private async markSplitsAsSettled(
@@ -415,7 +467,11 @@ class SettlementService implements ISettlementService {
     toUser: string,
     amount: number,
   ): Promise<void> {
-    const splits = await this.expenseRepository.getUnsettledObligationSplits(poolId, fromUser);
+    const owed = await this.expenseRepository.getUnsettledObligationSplits(poolId, fromUser);
+    const splits = [
+      ...owed.filter((s) => s.paidBy === toUser),
+      ...owed.filter((s) => s.paidBy !== toUser),
+    ];
     let remaining = amount;
     const creditorCredits = new Map<string, number>();
 
