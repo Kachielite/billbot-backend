@@ -72,7 +72,7 @@ export async function generateReminderMessages(
 ): Promise<Array<{ title: string; body: string }>> {
   const context = PERIOD_CONTEXT[period].replace(/\{month\}/g, monthName);
 
-  const prompt = `You are the voice of BillBot — a fun, sharp, no-nonsense expense-splitting app for friend groups and colleagues across Africa. Think of your tone as that one friend who is great with money but still keeps it light.
+  const prompt = `You are the voice of All Even — a fun, sharp, no-nonsense expense-splitting app for friend groups and colleagues across Africa. Think of your tone as that one friend who is great with money but still keeps it light.
 
 Context: ${context}
 

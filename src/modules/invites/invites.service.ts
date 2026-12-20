@@ -84,7 +84,7 @@ class InviteService implements IInviteService {
       });
 
       // Check if the invited person is already on the platform
-      const inviterName = inviter?.name ?? 'A BillBot member';
+      const inviterName = inviter?.name ?? 'An All Even member';
       const inviteLink = `${CONSTANTS.APP_BASE_URL}/invites/join/${token}`;
 
       if (data.email) {

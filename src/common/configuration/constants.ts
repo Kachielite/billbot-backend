@@ -51,7 +51,7 @@ export function validateEnv(): void {
         missing.push(key);
       } else {
         // eslint-disable-next-line no-console
-        console.warn(`[BillBot] Missing env var: ${key} (non-fatal in development)`);
+        console.warn(`[All Even] Missing env var: ${key} (non-fatal in development)`);
       }
     }
   }

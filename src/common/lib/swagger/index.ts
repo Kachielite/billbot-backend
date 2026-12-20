@@ -8,10 +8,10 @@ const options: swaggerJsdoc.Options = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: 'BillBot API',
+      title: 'All Even API',
       version: '1.0.0',
       description:
-        'BillBot — shared expense splitting and settlement platform for African communal financial obligations.',
+        'All Even — shared expense splitting and settlement platform for African communal financial obligations.',
     },
     servers: [
       {

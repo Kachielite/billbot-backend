@@ -9,7 +9,7 @@ export interface InviteEmailData {
 }
 
 export function buildInviteEmail(data: InviteEmailData): { subject: string; html: string } {
-  const subject = `${data.inviterName} invited you to join ${data.groupName} on BillBot`;
+  const subject = `${data.inviterName} invited you to join ${data.groupName} on All Even`;
   const logoUrl = `${CONSTANTS.APP_BASE_URL}/logo.png`;
 
   const html = `<!DOCTYPE html>
@@ -33,9 +33,9 @@ export function buildInviteEmail(data: InviteEmailData): { subject: string; html
           <tr>
             <td style="background:linear-gradient(135deg,#145939 0%,#1B7A48 50%,#23A05F 100%);padding:44px 48px 36px;text-align:center;">
               <!-- Logo -->
-              <img src="${logoUrl}" alt="BillBot" width="72" height="72"
+              <img src="${logoUrl}" alt="All Even" width="72" height="72"
                 style="display:block;margin:0 auto 20px;border-radius:18px;box-shadow:0 4px 16px rgba(0,0,0,0.25);" />
-              <h1 style="margin:0 0 6px;font-size:30px;font-weight:800;color:#ffffff;letter-spacing:-0.5px;">BillBot</h1>
+              <h1 style="margin:0 0 6px;font-size:30px;font-weight:800;color:#ffffff;letter-spacing:-0.5px;">All Even</h1>
               <p style="margin:0;font-size:14px;color:rgba(255,255,255,0.75);font-weight:500;letter-spacing:0.3px;">Split bills. Stay friends.</p>
             </td>
           </tr>
@@ -46,7 +46,7 @@ export function buildInviteEmail(data: InviteEmailData): { subject: string; html
 
               <!-- Greeting -->
               <p style="margin:0 0 28px;font-size:16px;color:#374151;line-height:1.7;">
-                You've been invited to join a group on BillBot — the smartest way to track shared expenses and settle up fairly with family and friends.
+                You've been invited to join a group on All Even — the smartest way to track shared expenses and settle up fairly with family and friends.
               </p>
 
               <!-- Invite Card -->
@@ -100,7 +100,7 @@ export function buildInviteEmail(data: InviteEmailData): { subject: string; html
               </table>
 
               <p style="margin:0 0 36px;font-size:12px;color:#9ca3af;text-align:center;">
-                This invite expires in <strong style="color:#374151;">${data.expiresInDays} days</strong>. You'll need a BillBot account to accept it.
+                This invite expires in <strong style="color:#374151;">${data.expiresInDays} days</strong>. You'll need an All Even account to accept it.
               </p>
 
               <!-- Divider -->
@@ -110,8 +110,8 @@ export function buildInviteEmail(data: InviteEmailData): { subject: string; html
                 </tr>
               </table>
 
-              <!-- What is BillBot -->
-              <h3 style="margin:0 0 20px;font-size:15px;font-weight:700;color:#111827;">What you get with BillBot</h3>
+              <!-- What is All Even -->
+              <h3 style="margin:0 0 20px;font-size:15px;font-weight:700;color:#111827;">What you get with All Even</h3>
               <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:36px;">
                 <tr>
                   <td width="44" valign="top" style="padding-bottom:18px;">
@@ -146,11 +146,11 @@ export function buildInviteEmail(data: InviteEmailData): { subject: string; html
               <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f0faf4;border-radius:14px;border:1px solid #c6e8d4;">
                 <tr>
                   <td style="padding:24px 28px;text-align:center;">
-                    <p style="margin:0 0 16px;font-size:14px;font-weight:600;color:#1B7A48;">Download the BillBot app</p>
+                    <p style="margin:0 0 16px;font-size:14px;font-weight:600;color:#1B7A48;">Download the All Even app</p>
                     <table cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;">
                       <tr>
                         <td style="padding-right:12px;">
-                          <a href="https://apps.apple.com/app/billbot"
+                          <a href="https://apps.apple.com/app/id6764251822"
                              style="display:inline-block;background:#000000;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:8px;border:1px solid #333333;min-width:130px;text-align:left;">
                             <span style="display:block;font-size:10px;font-weight:400;color:#cccccc;line-height:1.2;letter-spacing:0.3px;">Download on the</span>
                             <span style="display:block;font-size:16px;font-weight:700;color:#ffffff;line-height:1.3;letter-spacing:-0.3px;">App Store</span>
@@ -176,11 +176,11 @@ export function buildInviteEmail(data: InviteEmailData): { subject: string; html
           <tr>
             <td style="background:#f9fafb;padding:24px 48px;border-top:1px solid #e5e7eb;">
               <p style="margin:0 0 8px;font-size:12px;color:#9ca3af;text-align:center;line-height:1.7;">
-                You received this email because someone invited you to join their BillBot group.<br />
+                You received this email because someone invited you to join their All Even group.<br />
                 If you didn't expect this, you can safely ignore it.
               </p>
               <p style="margin:0;font-size:12px;color:#d1d5db;text-align:center;">
-                &copy; ${new Date().getFullYear()} BillBot. All rights reserved.
+                &copy; ${new Date().getFullYear()} All Even. All rights reserved.
               </p>
             </td>
           </tr>

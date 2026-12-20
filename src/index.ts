@@ -12,7 +12,7 @@ async function bootstrap() {
     const app = container.resolve(App);
     app.start(CONSTANTS.PORT);
   } catch (error) {
-    logger.error(`Failed to start BillBot: ${error}`);
+    logger.error(`Failed to start All Even: ${error}`);
     process.exit(1);
   }
 }

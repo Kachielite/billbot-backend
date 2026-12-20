@@ -64,7 +64,7 @@ class App {
 
   start(port: string | number): void {
     this.app.listen(port, () => {
-      logger.info(`BillBot API running on port ${port}`);
+      logger.info(`All Even API running on port ${port}`);
       logger.info(`Swagger docs: http://localhost:${port}/api-docs`);
     });
   }
