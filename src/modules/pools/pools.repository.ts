@@ -1,6 +1,7 @@
 import { inject, injectable } from 'tsyringe';
 import { eq, and, inArray, sql, count, desc } from 'drizzle-orm';
 import Database from '@/common/lib/database';
+import { poolHasDebts } from '@/modules/expenses/expenses.repository';
 import { ExpensePoolSchema, PoolMemberSchema } from './pools.schema';
 import { UserSchema } from '@/modules/users/users.schema';
 import { IPool, IPoolMember } from './pools.interface';
@@ -14,6 +15,8 @@ export interface IPoolRepository {
     createdBy: string;
   }): Promise<IPool>;
   findById(id: string): Promise<IPool | null>;
+  /** Makes money changes in a tab queue up behind each other. Only useful inside a transaction. */
+  lock(id: string): Promise<void>;
   findByGroup(
     groupId: string,
     limit: number,
@@ -61,6 +64,10 @@ class PoolRepositoryImpl implements IPoolRepository {
       .where(eq(ExpensePoolSchema.id, id))
       .limit(1);
     return (rows[0] as unknown as IPool) ?? null;
+  }
+
+  async lock(id: string): Promise<void> {
+    await this.db.client.execute(sql`SELECT 1 FROM expense_pools WHERE id = ${id} FOR UPDATE`);
   }
 
   async findByGroup(
@@ -173,11 +180,7 @@ class PoolRepositoryImpl implements IPoolRepository {
             NOT EXISTS (
               SELECT 1 FROM expenses e WHERE e.pool_id = ${ExpensePoolSchema.id}
             )
-            OR EXISTS (
-              SELECT 1 FROM expenses e
-              JOIN expense_splits s ON s.expense_id = e.id
-              WHERE e.pool_id = ${ExpensePoolSchema.id} AND s.settled = false
-            )
+            OR ${poolHasDebts(sql`${ExpensePoolSchema.id}`)}
           )`,
         ),
       )

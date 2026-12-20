@@ -1,15 +1,24 @@
 import { inject, injectable } from 'tsyringe';
-import { eq, and, lte, gte, gt, or, isNull, ne, sql, inArray, desc } from 'drizzle-orm';
+import { eq, and, lte, gte, gt, or, isNull, ne, sql, inArray, desc, SQL } from 'drizzle-orm';
+import { v4 as uuidv4 } from 'uuid';
 import Database from '@/common/lib/database';
 import { ExpenseSchema, ExpenseSplitSchema } from './expenses.schema';
 import { ExpensePoolSchema, PoolMemberSchema } from '@/modules/pools/pools.schema';
 import { IExpense, IExpenseFilter, IExpenseSplit } from './expenses.interface';
+import { ROUNDING_TOLERANCE } from '@/common/utils/money';
 
 export interface IExpenseSplitWithCreditor extends IExpenseSplit {
   paidBy: string | null;
 }
 
+type NewExpense = Parameters<IExpenseRepository['create']>[0];
+
 export interface IExpenseRepository {
+  /** Saves an expense with everyone's share. The payer's own share starts settled. */
+  createWithShares(
+    data: NewExpense,
+    shares: Array<{ userId: string; amount: string }>,
+  ): Promise<IExpense>;
   create(data: {
     id: string;
     poolId: string;
@@ -48,6 +57,9 @@ export interface IExpenseRepository {
   getSplitsByExpenseIds(expenseIds: string[]): Promise<IExpenseSplit[]>;
   getSplitsByPool(poolId: string): Promise<IExpenseSplit[]>;
   markSplitSettled(splitId: string): Promise<void>;
+  /** What each person is owed (positive) or owes (negative) overall in a tab. */
+  getNetBalances(poolId: string): Promise<Map<string, number>>;
+  settleAllSplits(poolId: string): Promise<void>;
   partiallySettleSplit(splitId: string, amount: number): Promise<void>;
   getUnsettledObligationSplits(
     poolId: string,
@@ -89,6 +101,26 @@ export interface IExpenseRepository {
   getTotalSpendByGroup(groupId: string): Promise<number>;
 }
 
+/**
+ * SQL condition: does anyone in this tab still owe money overall?
+ * Debts that cancel out (A owes B 100, B owes A 100) do not count.
+ */
+export function poolHasDebts(poolId: SQL): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM (
+      SELECT e.paid_by AS person, s.amount_remaining AS amount
+      FROM expenses e JOIN expense_splits s ON s.expense_id = e.id
+      WHERE e.pool_id = ${poolId} AND NOT s.settled AND s.owed_by <> e.paid_by
+      UNION ALL
+      SELECT s.owed_by, -s.amount_remaining
+      FROM expenses e JOIN expense_splits s ON s.expense_id = e.id
+      WHERE e.pool_id = ${poolId} AND NOT s.settled AND s.owed_by <> e.paid_by
+    ) debts
+    GROUP BY person
+    HAVING ABS(SUM(amount)) > ${sql.raw(String(ROUNDING_TOLERANCE))}
+  )`;
+}
+
 @injectable()
 class ExpenseRepositoryImpl implements IExpenseRepository {
   constructor(@inject(Database) private db: Database) {}
@@ -110,6 +142,27 @@ class ExpenseRepositoryImpl implements IExpenseRepository {
   }): Promise<IExpense> {
     const [row] = await this.db.client.insert(ExpenseSchema).values(data).returning();
     return row as unknown as IExpense;
+  }
+
+  async createWithShares(
+    data: NewExpense,
+    shares: Array<{ userId: string; amount: string }>,
+  ): Promise<IExpense> {
+    return this.db.transaction(async () => {
+      const expense = await this.create(data);
+      for (const { userId, amount } of shares) {
+        const isPayer = userId === data.paidBy;
+        await this.createSplit({
+          id: uuidv4(),
+          expenseId: expense.id,
+          owedBy: userId,
+          amount,
+          settled: isPayer,
+          settledAt: isPayer ? new Date() : null,
+        });
+      }
+      return expense;
+    });
   }
 
   async findById(id: string): Promise<IExpense | null> {
@@ -152,25 +205,19 @@ class ExpenseRepositoryImpl implements IExpenseRepository {
 
     const rows = await this.db.client
       .select({
-        poolId: ExpenseSchema.poolId,
+        poolId: ExpensePoolSchema.id,
         hasExpenses: sql<number>`COUNT(DISTINCT ${ExpenseSchema.id})::int`,
-        unsettledSplits: sql<number>`COUNT(CASE WHEN ${ExpenseSplitSchema.settled} = false THEN 1 END)::int`,
+        hasDebts: sql<boolean>`${poolHasDebts(sql`${ExpensePoolSchema.id}`)}`,
       })
       .from(ExpensePoolSchema)
       .leftJoin(ExpenseSchema, eq(ExpenseSchema.poolId, ExpensePoolSchema.id))
-      .leftJoin(ExpenseSplitSchema, eq(ExpenseSplitSchema.expenseId, ExpenseSchema.id))
       .where(inArray(ExpensePoolSchema.id, poolIds))
-      .groupBy(ExpenseSchema.poolId, ExpensePoolSchema.id);
+      .groupBy(ExpensePoolSchema.id);
 
     const map = new Map<string, 'empty' | 'ongoing' | 'settled'>();
     for (const r of rows) {
-      if (!r.poolId) continue;
-      const status = r.hasExpenses === 0 ? 'empty' : r.unsettledSplits > 0 ? 'ongoing' : 'settled';
+      const status = r.hasExpenses === 0 ? 'empty' : r.hasDebts ? 'ongoing' : 'settled';
       map.set(r.poolId, status);
-    }
-    // Pools with no rows (no expenses, no splits) default to empty
-    for (const id of poolIds) {
-      if (!map.has(id)) map.set(id, 'empty');
     }
     return map;
   }
@@ -238,6 +285,48 @@ class ExpenseRepositoryImpl implements IExpenseRepository {
       .update(ExpenseSplitSchema)
       .set({ settled: true, settledAt: now, amountSettled: split.amount, amountRemaining: '0' })
       .where(eq(ExpenseSplitSchema.id, splitId));
+  }
+
+  async getNetBalances(poolId: string): Promise<Map<string, number>> {
+    const splits = await this.db.client
+      .select({
+        owedBy: ExpenseSplitSchema.owedBy,
+        paidBy: ExpenseSchema.paidBy,
+        remaining: ExpenseSplitSchema.amountRemaining,
+      })
+      .from(ExpenseSplitSchema)
+      .innerJoin(ExpenseSchema, eq(ExpenseSplitSchema.expenseId, ExpenseSchema.id))
+      .where(
+        and(
+          eq(ExpenseSchema.poolId, poolId),
+          eq(ExpenseSplitSchema.settled, false),
+          ne(ExpenseSplitSchema.owedBy, ExpenseSchema.paidBy),
+        ),
+      );
+    const nets = new Map<string, number>();
+    for (const { owedBy, paidBy, remaining } of splits) {
+      if (!owedBy || !paidBy) continue;
+      nets.set(paidBy, (nets.get(paidBy) ?? 0) + parseFloat(remaining));
+      nets.set(owedBy, (nets.get(owedBy) ?? 0) - parseFloat(remaining));
+    }
+    return nets;
+  }
+
+  async settleAllSplits(poolId: string): Promise<void> {
+    await this.db.client
+      .update(ExpenseSplitSchema)
+      .set({
+        settled: true,
+        settledAt: new Date(),
+        amountSettled: sql`${ExpenseSplitSchema.amount}`,
+        amountRemaining: '0',
+      })
+      .where(
+        and(
+          eq(ExpenseSplitSchema.settled, false),
+          sql`${ExpenseSplitSchema.expenseId} IN (SELECT id FROM expenses WHERE pool_id = ${poolId})`,
+        ),
+      );
   }
 
   async partiallySettleSplit(splitId: string, amount: number): Promise<void> {

@@ -22,6 +22,9 @@ import {
   ResourceNotFoundException,
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
+import Database from '@/common/lib/database';
+import { splitEqually } from '@/common/utils/money';
+import { IGroupRepository } from '@/modules/groups/groups.repository';
 import { getCurrencySymbol } from '@/common/utils/currency';
 
 export interface IExpenseService {
@@ -72,6 +75,8 @@ class ExpenseService implements IExpenseService {
     @inject(WebhookDispatcher) private webhookDispatcher: WebhookDispatcher,
     @inject('IActivityRepository') private activityRepository: IActivityRepository,
     @inject(NotificationService) private notificationService: INotificationService,
+    @inject('IGroupRepository') private groupRepository: IGroupRepository,
+    @inject(Database) private db: Database,
   ) {}
 
   async createExpense(
@@ -106,6 +111,29 @@ class ExpenseService implements IExpenseService {
         }
       }
 
+      // Work out the shares before saving anything, so a bad split leaves nothing behind
+      const members = await this.poolRepository.getMembers(poolId);
+      let shares: Array<{ userId: string; amount: string }>;
+      if (data.splits && data.splits.length > 0) {
+        const memberIds = new Set(members.map((m) => m.userId));
+        if (data.splits.some((s) => !memberIds.has(s.userId))) {
+          throw new BadRequestException('Someone in this split is not a member of the tab.');
+        }
+        const splitTotal = data.splits.reduce((sum, s) => sum + s.amount, 0);
+        if (Math.abs(splitTotal - data.amount) > 0.01) {
+          throw new BadRequestException(
+            `Split amounts (${splitTotal.toFixed(2)}) must sum to the expense total (${data.amount.toFixed(2)}).`,
+          );
+        }
+        shares = data.splits.map((s) => ({ userId: s.userId, amount: s.amount.toFixed(2) }));
+      } else {
+        shares = splitEqually(
+          data.amount,
+          members.map((m) => m.userId),
+          userId,
+        );
+      }
+
       // Upload receipt if provided (non-blocking if parse fails)
       let receiptUrl: string | null = null;
       if (file) {
@@ -121,71 +149,27 @@ class ExpenseService implements IExpenseService {
           ? computeNextOccurrence(now, data.recurrenceFrequency as RecurrenceFrequency)
           : null;
 
-      const expense = await this.expenseRepository.create({
-        id: uuidv4(),
-        poolId,
-        paidBy: userId,
-        amount: data.amount.toString(),
-        currency: data.currency,
-        description: data.description ?? null,
-        categoryId: data.categoryId ?? null,
-        receiptUrl,
-        isRecurring: data.isRecurring ?? false,
-        recurrenceFrequency: data.recurrenceFrequency ?? null,
-        recurrenceEndDate: data.recurrenceEndDate ? new Date(data.recurrenceEndDate) : null,
-        recurrenceParentId: null,
-        nextOccurrenceAt,
+      const expense = await this.db.transaction(async () => {
+        await this.poolRepository.lock(poolId);
+        return this.expenseRepository.createWithShares(
+          {
+            id: uuidv4(),
+            poolId,
+            paidBy: userId,
+            amount: data.amount.toString(),
+            currency: data.currency,
+            description: data.description ?? null,
+            categoryId: data.categoryId ?? null,
+            receiptUrl,
+            isRecurring: data.isRecurring ?? false,
+            recurrenceFrequency: data.recurrenceFrequency ?? null,
+            recurrenceEndDate: data.recurrenceEndDate ? new Date(data.recurrenceEndDate) : null,
+            recurrenceParentId: null,
+            nextOccurrenceAt,
+          },
+          shares,
+        );
       });
-
-      // Build splits — exact if caller provided them, otherwise equal among all members
-      const members = await this.poolRepository.getMembers(poolId);
-
-      type SplitEntry = { userId: string; amount: string };
-      let resolvedSplits: SplitEntry[];
-
-      if (data.splits && data.splits.length > 0) {
-        logger.info(`Using exact splits for expense ${expense.id}`);
-        const memberIds = new Set(members.map((m) => m.userId));
-        const outsiders = data.splits.filter((s) => !memberIds.has(s.userId));
-        if (outsiders.length > 0) {
-          logger.warn(
-            `Split contains non-pool members: ${outsiders.map((u) => u.userId).join(', ')}`,
-          );
-          throw new BadRequestException(
-            `The following users are not members of this pool: ${outsiders.map((u) => u.userId).join(', ')}`,
-          );
-        }
-
-        const splitTotal = data.splits.reduce((sum, s) => sum + s.amount, 0);
-        if (Math.abs(splitTotal - data.amount) > 0.01) {
-          logger.warn(`Split total ${splitTotal} does not match expense amount ${data.amount}`);
-          throw new BadRequestException(
-            `Split amounts (${splitTotal.toFixed(2)}) must sum to the expense total (${data.amount.toFixed(2)}).`,
-          );
-        }
-
-        resolvedSplits = data.splits.map((s) => ({
-          userId: s.userId,
-          amount: s.amount.toFixed(2),
-        }));
-      } else {
-        logger.info(`Splitting expense ${expense.id} equally among ${members.length} member(s)`);
-        const splitAmount = (data.amount / members.length).toFixed(2);
-        resolvedSplits = members.map((m) => ({ userId: m.userId, amount: splitAmount }));
-      }
-
-      const splitCreatedAt = new Date();
-      for (const s of resolvedSplits) {
-        const isPayerSplit = s.userId === userId;
-        await this.expenseRepository.createSplit({
-          id: uuidv4(),
-          expenseId: expense.id,
-          owedBy: s.userId,
-          amount: s.amount,
-          settled: isPayerSplit,
-          settledAt: isPayerSplit ? splitCreatedAt : null,
-        });
-      }
 
       this.webhookDispatcher.dispatch(pool.groupId, 'expense.created', {
         expense_id: expense.id,
@@ -227,7 +211,11 @@ class ExpenseService implements IExpenseService {
       logger.info(`Expense ${expense.id} created successfully in pool ${poolId}`);
       return this.mapToDTO(expense, category?.emoji ?? null);
     } catch (error) {
-      if (error instanceof ResourceNotFoundException || error instanceof ForbiddenException)
+      if (
+        error instanceof ResourceNotFoundException ||
+        error instanceof ForbiddenException ||
+        error instanceof BadRequestException
+      )
         throw error;
       logger.error(`Error creating expense: ${error}`);
       throw new InternalServerException('Failed to create expense.');
@@ -509,6 +497,9 @@ class ExpenseService implements IExpenseService {
   ): Promise<IPagination<ExpenseResponseDTO>> {
     logger.info(`Listing expenses for group ${groupId}, requested by user ${userId}`);
     try {
+      const member = await this.groupRepository.getMember(groupId, userId);
+      if (!member) throw new ForbiddenException('You are not a member of this group.');
+
       const offset = (page - 1) * limit;
       const { expenses, total } = await this.expenseRepository.findByGroup(
         groupId,
@@ -536,6 +527,7 @@ class ExpenseService implements IExpenseService {
         })),
       };
     } catch (error) {
+      if (error instanceof ForbiddenException) throw error;
       logger.error(`Error listing expenses for group ${groupId}: ${error}`);
       throw new InternalServerException('Failed to list expenses.');
     }

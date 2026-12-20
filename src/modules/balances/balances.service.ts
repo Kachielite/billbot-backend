@@ -8,6 +8,7 @@ import {
   ResourceNotFoundException,
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
+import { ROUNDING_TOLERANCE } from '@/common/utils/money';
 import { getCurrencySymbol } from '@/common/utils/currency';
 
 export interface IBalanceEntry {
@@ -19,7 +20,9 @@ export interface IBalanceEntry {
 
 export interface IMemberSummary {
   user: { id: string; name: string };
+  /** Everything this member has paid for, settled or not. */
   total_paid: number;
+  /** What they still owe others. */
   total_owed: number;
   net_balance: number;
 }
@@ -97,6 +100,10 @@ class BalanceService implements IBalanceService {
       }
 
       // Member summaries
+      const spent = new Map<string, number>();
+      for (const e of expenses) {
+        if (e.paidBy) spent.set(e.paidBy, (spent.get(e.paidBy) ?? 0) + parseFloat(e.amount));
+      }
       const member_summary: IMemberSummary[] = [];
       const nets = new Map<string, number>();
 
@@ -107,7 +114,7 @@ class BalanceService implements IBalanceService {
         nets.set(uid, net);
         member_summary.push({
           user: { id: uid, name: m.name },
-          total_paid: t.paid,
+          total_paid: spent.get(uid) ?? 0,
           total_owed: t.owed,
           net_balance: net,
         });
@@ -176,6 +183,10 @@ class BalanceService implements IBalanceService {
         if (totals.has(split.owedBy)) totals.get(split.owedBy)!.owed += remaining;
       }
 
+      const spent = new Map<string, number>();
+      for (const e of expenses) {
+        if (e.paidBy) spent.set(e.paidBy, (spent.get(e.paidBy) ?? 0) + parseFloat(e.amount));
+      }
       const member_summary: IMemberSummary[] = [];
       const nets = new Map<string, number>();
 
@@ -186,7 +197,7 @@ class BalanceService implements IBalanceService {
         nets.set(uid, net);
         member_summary.push({
           user: { id: uid, name: m.name },
-          total_paid: t.paid,
+          total_paid: spent.get(uid) ?? 0,
           total_owed: t.owed,
           net_balance: net,
         });
@@ -257,8 +268,8 @@ class BalanceService implements IBalanceService {
     const debtors: Array<{ id: string; amount: number }> = [];
 
     for (const [id, net] of nets) {
-      if (net > 0.01) creditors.push({ id, amount: net });
-      else if (net < -0.01) debtors.push({ id, amount: -net });
+      if (net > ROUNDING_TOLERANCE) creditors.push({ id, amount: net });
+      else if (net < -ROUNDING_TOLERANCE) debtors.push({ id, amount: -net });
     }
 
     // Sort descending by amount

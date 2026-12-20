@@ -1,5 +1,5 @@
 import { inject, injectable } from 'tsyringe';
-import { eq, desc, inArray } from 'drizzle-orm';
+import { and, eq, desc, inArray } from 'drizzle-orm';
 import Database from '@/common/lib/database';
 import { SettlementSchema } from './settlements.schema';
 import { ExpensePoolSchema } from '@/modules/pools/pools.schema';
@@ -19,14 +19,16 @@ export interface ISettlementRepository {
   findById(id: string): Promise<ISettlement | null>;
   findByPool(poolId: string): Promise<ISettlement[]>;
   findByGroup(groupId: string): Promise<ISettlement[]>;
-  update(
+  findPendingByPool(poolId: string): Promise<ISettlement[]>;
+  /** Confirms or disputes a payment. Returns null if someone already did. */
+  resolve(
     id: string,
     data: Partial<{
       status: string;
       disputedReason: string | null;
       confirmedAt: Date | null;
     }>,
-  ): Promise<ISettlement>;
+  ): Promise<ISettlement | null>;
 }
 
 @injectable()
@@ -80,14 +82,27 @@ class SettlementRepositoryImpl implements ISettlementRepository {
     return rows as unknown as ISettlement[];
   }
 
-  async update(
+  async findPendingByPool(poolId: string): Promise<ISettlement[]> {
+    const rows = await this.db.client
+      .select()
+      .from(SettlementSchema)
+      .where(
+        and(
+          eq(SettlementSchema.poolId, poolId),
+          eq(SettlementSchema.status, 'pending_verification'),
+        ),
+      );
+    return rows as unknown as ISettlement[];
+  }
+
+  async resolve(
     id: string,
     data: Partial<{
       status: string;
       disputedReason: string | null;
       confirmedAt: Date | null;
     }>,
-  ): Promise<ISettlement> {
+  ): Promise<ISettlement | null> {
     const updateData: Partial<typeof SettlementSchema.$inferInsert> = {};
     if (data.status !== undefined) updateData.status = data.status;
     if (data.disputedReason !== undefined) updateData.disputedReason = data.disputedReason;
@@ -96,9 +111,9 @@ class SettlementRepositoryImpl implements ISettlementRepository {
     const [row] = await this.db.client
       .update(SettlementSchema)
       .set(updateData)
-      .where(eq(SettlementSchema.id, id))
+      .where(and(eq(SettlementSchema.id, id), eq(SettlementSchema.status, 'pending_verification')))
       .returning();
-    return row as unknown as ISettlement;
+    return (row as unknown as ISettlement) ?? null;
   }
 }
 
