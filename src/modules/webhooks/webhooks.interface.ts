@@ -31,6 +31,7 @@ export type WebhookEventType =
   | 'pool.deleted'
   | 'pool.archived'
   | 'expense.created'
+  | 'expense.updated'
   | 'expense.deleted'
   | 'settlement.submitted'
   | 'settlement.confirmed'

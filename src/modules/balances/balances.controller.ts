@@ -1,6 +1,6 @@
 import { inject, injectable } from 'tsyringe';
 import express, { Request } from 'express';
-import { BaseController, Controller, Get } from '@/common/decorators/controller.decorator';
+import { BaseController, Controller, Get, Post } from '@/common/decorators/controller.decorator';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import BalanceService, { IBalanceService } from './balances.service';
 import { IAuthenticatedRequest } from '@/common/types/interface';
@@ -173,6 +173,25 @@ export class BalanceGroupController extends BaseController {
   async getGroupBalances(req: Request) {
     const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
     return this.balanceService.getGroupBalances(req.params['groupId'] as string, userId);
+  }
+
+  /**
+   * @swagger
+   * /groups/{groupId}/reminders/{userId}:
+   *   post:
+   *     tags: [Balances]
+   *     summary: Remind someone who owes you, at most once a day
+   *     security:
+   *       - bearerAuth: []
+   */
+  @Post('/:groupId/reminders/:userId')
+  async remind(req: Request) {
+    const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
+    return this.balanceService.remind(
+      req.params['groupId'] as string,
+      userId,
+      req.params['userId'] as string,
+    );
   }
 }
 

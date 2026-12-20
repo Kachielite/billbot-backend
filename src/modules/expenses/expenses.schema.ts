@@ -9,6 +9,7 @@ export const ExpenseSchema = pgTable('expenses', {
     .references(() => ExpensePoolSchema.id, { onDelete: 'cascade' })
     .notNull(),
   paidBy: text('paid_by').references(() => UserSchema.id),
+  createdBy: text('created_by').references(() => UserSchema.id), // null on older expenses
   amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
   currency: varchar('currency', { length: 5 }).default('NGN').notNull(),
   description: varchar('description', { length: 255 }),

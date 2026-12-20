@@ -4,6 +4,7 @@ import multer from 'multer';
 import {
   BaseController,
   Controller,
+  Delete,
   Get,
   Patch,
   Put,
@@ -172,6 +173,12 @@ class UserController extends BaseController {
    *       '401':
    *         $ref: '#/components/responses/Unauthorized'
    */
+  @Delete('/me')
+  async deleteMe(req: Request) {
+    const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
+    return this.userService.deleteMe(userId);
+  }
+
   @Get('/search')
   async searchUsers(req: Request) {
     const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;

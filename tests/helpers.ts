@@ -93,14 +93,18 @@ export async function api(
   path: string,
   body?: Record<string, unknown>,
 ) {
+  const takesFiles = method === 'POST' && /\/(expenses|settlements)$/.test(path);
   const form = new FormData();
   for (const [k, v] of Object.entries(body ?? {})) {
     form.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
   }
   const res = await fetch(base + path, {
     method,
-    headers: { Authorization: `Bearer ${user.token}` },
-    body: body ? form : undefined,
+    headers: {
+      Authorization: `Bearer ${user.token}`,
+      ...(body && !takesFiles && { 'Content-Type': 'application/json' }),
+    },
+    body: body && (takesFiles ? form : JSON.stringify(body)),
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { status: res.status, body: (await res.json()) as any };

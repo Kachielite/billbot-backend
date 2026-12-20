@@ -2,7 +2,7 @@ import { inject, injectable } from 'tsyringe';
 import { v4 as uuidv4 } from 'uuid';
 import { IExpenseRepository } from './expenses.repository';
 import { IExpense, IExpenseFilter, IExpenseSplit, IParsedReceipt } from './expenses.interface';
-import { CreateExpenseDTO, ExpenseResponseDTO } from './expenses.dto';
+import { CreateExpenseDTO, ExpenseResponseDTO, UpdateExpenseDTO } from './expenses.dto';
 import { RecurrenceFrequency } from './expenses.enum';
 import { IPagination, IGeneralResponse } from '@/common/types/interface';
 import { IPoolRepository } from '@/modules/pools/pools.repository';
@@ -23,9 +23,10 @@ import {
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
 import Database from '@/common/lib/database';
-import { splitEqually } from '@/common/utils/money';
+import { ROUNDING_TOLERANCE, splitEqually } from '@/common/utils/money';
+import { isTabForMonth, nameForMonth } from '@/common/utils/month-tab';
 import { IGroupRepository } from '@/modules/groups/groups.repository';
-import { getCurrencySymbol } from '@/common/utils/currency';
+import { formatMoney, getCurrencySymbol } from '@/common/utils/currency';
 
 export interface IExpenseService {
   createExpense(
@@ -33,6 +34,18 @@ export interface IExpenseService {
     userId: string,
     data: CreateExpenseDTO,
     file?: Express.Multer.File,
+  ): Promise<ExpenseResponseDTO>;
+  /** Adds an expense to the group's tab for this month, opening that tab if needed. */
+  createGroupExpense(
+    groupId: string,
+    userId: string,
+    data: CreateExpenseDTO,
+    file?: Express.Multer.File,
+  ): Promise<ExpenseResponseDTO>;
+  updateExpense(
+    expenseId: string,
+    userId: string,
+    data: UpdateExpenseDTO,
   ): Promise<ExpenseResponseDTO>;
   parseReceipt(file: Express.Multer.File): Promise<{
     parsed: (Omit<IParsedReceipt, 'category'> & { category_id: string | null }) | null;
@@ -113,26 +126,14 @@ class ExpenseService implements IExpenseService {
 
       // Work out the shares before saving anything, so a bad split leaves nothing behind
       const members = await this.poolRepository.getMembers(poolId);
-      let shares: Array<{ userId: string; amount: string }>;
-      if (data.splits && data.splits.length > 0) {
-        const memberIds = new Set(members.map((m) => m.userId));
-        if (data.splits.some((s) => !memberIds.has(s.userId))) {
-          throw new BadRequestException('Someone in this split is not a member of the tab.');
-        }
-        const splitTotal = data.splits.reduce((sum, s) => sum + s.amount, 0);
-        if (Math.abs(splitTotal - data.amount) > 0.01) {
-          throw new BadRequestException(
-            `Split amounts (${splitTotal.toFixed(2)}) must sum to the expense total (${data.amount.toFixed(2)}).`,
-          );
-        }
-        shares = data.splits.map((s) => ({ userId: s.userId, amount: s.amount.toFixed(2) }));
-      } else {
-        shares = splitEqually(
-          data.amount,
-          members.map((m) => m.userId),
-          userId,
-        );
+      const memberIds = members.map((m) => m.userId);
+      const paidBy = data.paidBy ?? userId;
+      if (!memberIds.includes(paidBy)) {
+        throw new BadRequestException('Whoever paid must be a member of the tab.');
       }
+      const shares = data.splits?.length
+        ? checkSplits(data.splits, data.amount, memberIds)
+        : splitEqually(data.amount, memberIds, paidBy);
 
       // Upload receipt if provided (non-blocking if parse fails)
       let receiptUrl: string | null = null;
@@ -155,7 +156,8 @@ class ExpenseService implements IExpenseService {
           {
             id: uuidv4(),
             poolId,
-            paidBy: userId,
+            paidBy,
+            createdBy: userId,
             amount: data.amount.toString(),
             currency: data.currency,
             description: data.description ?? null,
@@ -185,9 +187,8 @@ class ExpenseService implements IExpenseService {
       });
 
       // Notify all pool members except the creator
-      const payer = await this.userRepository.findById(userId);
-      const payerName = payer?.name ?? 'Someone';
-      const currencySymbol = getCurrencySymbol(data.currency);
+      const nameOf = (id: string) => members.find((m) => m.userId === id)?.name ?? 'Someone';
+      const paidNote = paidBy === userId ? '' : ` paid by ${nameOf(paidBy)}`;
       for (const m of members) {
         if (m.userId === userId) continue;
         this.notificationService
@@ -195,7 +196,7 @@ class ExpenseService implements IExpenseService {
             m.userId,
             'expense.created',
             `New expense in ${pool.name}`,
-            `${payerName} added a ${currencySymbol}${data.amount} expense${data.description ? `: ${data.description}` : ''}.`,
+            `${nameOf(userId)} added a ${formatMoney(data.currency, data.amount)} expense${paidNote}${data.description ? `: ${data.description}` : ''}.`,
             {
               expense_id: expense.id,
               pool_id: poolId,
@@ -219,6 +220,152 @@ class ExpenseService implements IExpenseService {
         throw error;
       logger.error(`Error creating expense: ${error}`);
       throw new InternalServerException('Failed to create expense.');
+    }
+  }
+
+  async createGroupExpense(
+    groupId: string,
+    userId: string,
+    data: CreateExpenseDTO,
+    file?: Express.Multer.File,
+  ): Promise<ExpenseResponseDTO> {
+    if (!(await this.groupRepository.getMember(groupId, userId))) {
+      throw new ForbiddenException('You are not a member of this group.');
+    }
+    const people = (await this.groupRepository.getMembersForGroups([groupId])).get(groupId) ?? [];
+    const ids = people.map((p) => p.user_id);
+    const paidBy = data.paidBy ?? userId;
+    if (!ids.includes(paidBy)) {
+      throw new BadRequestException('Whoever paid must be a member of the group.');
+    }
+    const shares = data.splits?.length
+      ? checkSplits(data.splits, data.amount, ids)
+      : splitEqually(data.amount, ids, paidBy);
+    const poolId = await this.openMonthTab(groupId, userId, ids);
+    const splits = shares.map((s) => ({ userId: s.userId, amount: parseFloat(s.amount) }));
+    return this.createExpense(poolId, userId, { ...data, splits }, file);
+  }
+
+  /** Finds this month's tab, or creates it, and makes sure everyone in the group is in it. */
+  private openMonthTab(groupId: string, userId: string, memberIds: string[]): Promise<string> {
+    return this.db.transaction(async () => {
+      await this.poolRepository.lockGroup(groupId);
+      const now = new Date();
+      const { pools } = await this.poolRepository.findByGroup(groupId, 1000, 0);
+      const tab =
+        pools.find((p) => isTabForMonth(p, now)) ??
+        (await this.poolRepository.create({
+          id: uuidv4(),
+          groupId,
+          name: nameForMonth(pools, now),
+          createdBy: userId,
+        }));
+      const already = (await this.poolRepository.getMembers(tab.id)).map((m) => m.userId);
+      for (const id of memberIds.filter((m) => !already.includes(m))) {
+        await this.poolRepository.addMember(tab.id, id);
+      }
+      return tab.id;
+    });
+  }
+
+  async updateExpense(
+    expenseId: string,
+    userId: string,
+    data: UpdateExpenseDTO,
+  ): Promise<ExpenseResponseDTO> {
+    logger.info(`Update expense ${expenseId} requested by user ${userId}`);
+    const found = await this.expenseRepository.findById(expenseId);
+    if (!found) throw new ResourceNotFoundException('Expense not found.');
+    this.assertCanChange(found, userId);
+
+    const category = data.categoryId
+      ? await this.categoryRepository.findById(data.categoryId)
+      : null;
+    if (data.categoryId && !category) {
+      throw new BadRequestException('Invalid categoryId — category not found.');
+    }
+
+    const updated = await this.db.transaction(async () => {
+      await this.poolRepository.lock(found.poolId);
+      const expense = await this.expenseRepository.findById(expenseId);
+      if (!expense) throw new ResourceNotFoundException('Expense not found.');
+
+      const amount = data.amount ?? parseFloat(expense.amount);
+      const paidBy = data.paidBy ?? (expense.paidBy as string);
+      const moneyChanged =
+        amount !== parseFloat(expense.amount) || paidBy !== expense.paidBy || !!data.splits;
+      if (moneyChanged) {
+        const shares = await this.newShares(expense, amount, paidBy, data.splits);
+        await this.expenseRepository.replaceShares(expenseId, paidBy, shares);
+      }
+      return this.expenseRepository.update(expenseId, {
+        amount: amount.toString(),
+        paidBy,
+        ...(data.description !== undefined && { description: data.description }),
+        ...(data.categoryId !== undefined && { categoryId: data.categoryId }),
+      });
+    });
+
+    const pool = await this.poolRepository.findById(updated.poolId);
+    if (pool) {
+      this.webhookDispatcher.dispatch(pool.groupId, 'expense.updated', {
+        expense_id: expenseId,
+        pool_id: updated.poolId,
+      });
+    }
+    this.logActivity(userId, updated.poolId, 'expense.updated', {
+      expense_id: expenseId,
+      amount: updated.amount,
+      currency: updated.currency,
+      description: updated.description,
+    });
+    const emojis = await this.buildCategoryEmojiMap([updated]);
+    return this.mapToDTO(updated, updated.categoryId ? emojis.get(updated.categoryId) : null);
+  }
+
+  /** The shares after a change, refusing if money has already moved because of this expense. */
+  private async newShares(
+    expense: IExpense,
+    amount: number,
+    paidBy: string,
+    splits?: UpdateExpenseDTO['splits'],
+  ): Promise<Array<{ userId: string; amount: string }>> {
+    const pool = await this.poolRepository.findById(expense.poolId);
+    if (pool && (await this.expenseRepository.hasPaymentsWaiting(pool.groupId))) {
+      throw new BadRequestException(
+        'A payment in this group is waiting to be confirmed. Sort that out first.',
+      );
+    }
+    const current = await this.expenseRepository.getSplitsByExpense(expense.id);
+    if (current.some((s) => s.owedBy !== expense.paidBy && parseFloat(s.amountSettled) > 0)) {
+      throw new BadRequestException(
+        'Someone has already paid towards this, so the amount can’t change.',
+      );
+    }
+
+    const memberIds = (await this.poolRepository.getMembers(expense.poolId)).map((m) => m.userId);
+    if (!memberIds.includes(paidBy)) {
+      throw new BadRequestException('Whoever paid must be a member of the tab.');
+    }
+    if (splits) return checkSplits(splits, amount, memberIds);
+
+    const amounts = current.map((s) => parseFloat(s.amount));
+    if (amount === parseFloat(expense.amount)) {
+      return current.map((s) => ({ userId: s.owedBy as string, amount: s.amount }));
+    }
+    if (Math.max(...amounts) - Math.min(...amounts) > ROUNDING_TOLERANCE) {
+      throw new BadRequestException('Say how to split the new amount.');
+    }
+    return splitEqually(
+      amount,
+      current.map((s) => s.owedBy as string),
+      paidBy,
+    );
+  }
+
+  private assertCanChange(expense: IExpense, userId: string): void {
+    if (expense.paidBy !== userId && expense.createdBy !== userId) {
+      throw new ForbiddenException('Only whoever paid or added this can change it.');
     }
   }
 
@@ -358,17 +505,13 @@ class ExpenseService implements IExpenseService {
         throw new ResourceNotFoundException('Expense not found.');
       }
 
-      // Only payer or admin can delete
       const member = await this.poolRepository.getMember(expense.poolId, userId);
       if (!member) {
         logger.warn(`User ${userId} is not a member of pool ${expense.poolId}`);
         throw new ForbiddenException('You are not a member of this pool.');
       }
 
-      if (expense.paidBy !== userId) {
-        logger.warn(`User ${userId} is not the payer for expense ${expenseId} — delete denied`);
-        throw new ForbiddenException('Only the payer can delete an expense.');
-      }
+      this.assertCanChange(expense, userId);
 
       const pool = await this.poolRepository.findById(expense.poolId);
       await this.expenseRepository.delete(expenseId);
@@ -380,6 +523,8 @@ class ExpenseService implements IExpenseService {
         });
         this.logActivity(userId, expense.poolId, 'expense.deleted', {
           expense_id: expenseId,
+          description: expense.description,
+          amount: expense.amount,
         });
       }
 
@@ -412,12 +557,7 @@ class ExpenseService implements IExpenseService {
         throw new ForbiddenException('You are not a member of this pool.');
       }
 
-      if (expense.paidBy !== userId) {
-        logger.warn(
-          `User ${userId} is not the payer for expense ${expenseId} — cancel recurrence denied`,
-        );
-        throw new ForbiddenException('Only the payer can cancel a recurring expense.');
-      }
+      this.assertCanChange(expense, userId);
 
       if (!expense.isRecurring) {
         logger.warn(`Expense ${expenseId} is not recurring — cannot cancel`);
@@ -556,6 +696,7 @@ class ExpenseService implements IExpenseService {
       id: expense.id,
       pool_id: expense.poolId,
       paid_by: expense.paidBy,
+      created_by: expense.createdBy,
       amount: expense.amount,
       currency: getCurrencySymbol(expense.currency),
       description: expense.description,
@@ -573,6 +714,24 @@ class ExpenseService implements IExpenseService {
 }
 
 export default ExpenseService;
+
+/** Checks a custom split adds up and only includes people who belong. */
+function checkSplits(
+  splits: Array<{ userId: string; amount: number }>,
+  amount: number,
+  memberIds: string[],
+): Array<{ userId: string; amount: string }> {
+  if (splits.some((s) => !memberIds.includes(s.userId))) {
+    throw new BadRequestException('Someone in this split is not a member of the tab.');
+  }
+  const total = splits.reduce((sum, s) => sum + s.amount, 0);
+  if (Math.abs(total - amount) > 0.01) {
+    throw new BadRequestException(
+      `Split amounts (${total.toFixed(2)}) must sum to the expense total (${amount.toFixed(2)}).`,
+    );
+  }
+  return splits.map((s) => ({ userId: s.userId, amount: s.amount.toFixed(2) }));
+}
 
 /**
  * Calculates the next occurrence date from a given base date and frequency.

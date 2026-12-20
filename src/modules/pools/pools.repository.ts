@@ -17,6 +17,8 @@ export interface IPoolRepository {
   findById(id: string): Promise<IPool | null>;
   /** Makes money changes in a tab queue up behind each other. Only useful inside a transaction. */
   lock(id: string): Promise<void>;
+  /** The same, for every tab in a group. */
+  lockGroup(groupId: string): Promise<void>;
   findByGroup(
     groupId: string,
     limit: number,
@@ -68,6 +70,14 @@ class PoolRepositoryImpl implements IPoolRepository {
 
   async lock(id: string): Promise<void> {
     await this.db.client.execute(sql`SELECT 1 FROM expense_pools WHERE id = ${id} FOR UPDATE`);
+  }
+
+  async lockGroup(groupId: string): Promise<void> {
+    // NO KEY UPDATE still lets others create tabs, which avoids deadlocks with recurring bills
+    await this.db.client.execute(sql`SELECT 1 FROM groups WHERE id = ${groupId} FOR NO KEY UPDATE`);
+    await this.db.client.execute(
+      sql`SELECT 1 FROM expense_pools WHERE group_id = ${groupId} ORDER BY id FOR UPDATE`,
+    );
   }
 
   async findByGroup(

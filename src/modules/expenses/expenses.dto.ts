@@ -17,6 +17,8 @@ export const CreateExpenseSchema = z
   .object({
     amount: z.coerce.number().positive('Amount must be positive'),
     description: z.string().max(255).optional(),
+    /** Who paid, when it was not the person adding it. */
+    paidBy: z.string().uuid('paidBy must be a valid UUID').optional(),
     /** UUID of a category from GET /v1/categories */
     categoryId: z.string().uuid('categoryId must be a valid UUID').optional(),
     currency: z
@@ -45,10 +47,21 @@ export const CreateExpenseSchema = z
 
 export type CreateExpenseDTO = z.infer<typeof CreateExpenseSchema>;
 
+export const UpdateExpenseSchema = z.object({
+  amount: z.number().positive('Amount must be positive').optional(),
+  description: z.string().max(255).nullable().optional(),
+  categoryId: z.string().uuid('categoryId must be a valid UUID').nullable().optional(),
+  paidBy: z.string().uuid('paidBy must be a valid UUID').optional(),
+  splits: z.array(SplitEntrySchema).min(1).optional(),
+});
+
+export type UpdateExpenseDTO = z.infer<typeof UpdateExpenseSchema>;
+
 export const ExpenseResponseSchema = z.object({
   id: z.string(),
   pool_id: z.string(),
   paid_by: z.string().nullable(),
+  created_by: z.string().nullable(),
   amount: z.string(),
   currency: z.string(),
   description: z.string().nullable(),

@@ -6,7 +6,9 @@ import { IGroupDetail } from './groups.interface';
 import { IGeneralResponse, IPagination } from '@/common/types/interface';
 import { IExpenseRepository } from '@/modules/expenses/expenses.repository';
 import { IPoolRepository } from '@/modules/pools/pools.repository';
+import { ROUNDING_TOLERANCE } from '@/common/utils/money';
 import {
+  BadRequestException,
   ForbiddenException,
   InternalServerException,
   ResourceNotFoundException,
@@ -308,6 +310,11 @@ class GroupService implements IGroupService {
         }
       }
 
+      const nets = await this.expenseRepository.getNetBalances({ groupId });
+      if (Math.abs(nets.get(targetUserId) ?? 0) > ROUNDING_TOLERANCE) {
+        throw new BadRequestException('You can only remove someone once they’re even.');
+      }
+
       await this.groupRepository.removeMember(groupId, targetUserId);
 
       this.webhookDispatcher.dispatch(groupId, 'member.removed', {
@@ -318,7 +325,11 @@ class GroupService implements IGroupService {
       logger.info(`Member ${targetUserId} removed from group ${groupId} by admin ${adminId}`);
       return { success: true, message: 'Member removed successfully.', data: null };
     } catch (error) {
-      if (error instanceof ResourceNotFoundException || error instanceof ForbiddenException)
+      if (
+        error instanceof ResourceNotFoundException ||
+        error instanceof ForbiddenException ||
+        error instanceof BadRequestException
+      )
         throw error;
       logger.error(`Error removing member ${targetUserId} from group ${groupId}: ${error}`);
       throw new InternalServerException('Failed to remove member.');

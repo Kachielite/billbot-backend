@@ -12,6 +12,7 @@ export interface IActivityEnriched {
   type: string;
   actor: { id: string; name: string; avatar_url: string | null } | null;
   pool: { id: string; name: string } | null;
+  group: { id: string; name: string } | null;
   metadata: Record<string, unknown> | null;
   created_at: Date;
 }
