@@ -35,7 +35,7 @@ class InviteController extends BaseController {
    *   post:
    *     tags: [Invites]
    *     summary: Create an invite
-   *     description: Invite a user by phone or email. Fires webhook member.invited.
+   *     description: Invite a user by username, email or phone. Fires webhook member.invited.
    *     security:
    *       - bearerAuth: []
    *     parameters:
@@ -52,6 +52,7 @@ class InviteController extends BaseController {
    *             properties:
    *               phone: { type: string }
    *               email: { type: string, format: email }
+   *               username: { type: string, example: ada_o }
    *     responses:
    *       '201':
    *         description: Invite created

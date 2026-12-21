@@ -37,6 +37,7 @@ import {
   startReminderScheduler,
 } from '@/modules/notifications/notifications.dependencies';
 import { registerActivityDependencies } from '@/modules/activities/activities.dependencies';
+import { registerSafetyDependencies } from '@/modules/safety/safety.dependencies';
 import { registerSummaryDependencies } from '@/modules/summary/summary.dependencies';
 
 export async function configureContainer(): Promise<void> {
@@ -83,6 +84,7 @@ export async function configureContainer(): Promise<void> {
   registerSettlementDependencies();
   // 15. Balances (needs ISettlementRepository)
   registerBalanceDependencies();
+  registerSafetyDependencies();
   // 16. Summary (composes from all repositories — must be last)
   registerSummaryDependencies();
 

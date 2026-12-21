@@ -1,9 +1,10 @@
 import { inject, injectable } from 'tsyringe';
-import { and, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import Database from '@/common/lib/database';
 import { DEFAULT_CURRENCY } from '@/common/utils/currency';
 import { ROUNDING_TOLERANCE } from '@/common/utils/money';
 import { UserSchema } from './users.schema';
+import { isTaken, usernamesFor } from './username';
 import { IUser, ICreateUser, IUpdateUser } from './users.interface';
 import { GroupMemberSchema } from '@/modules/groups/groups.schema';
 import { PoolMemberSchema } from '@/modules/pools/pools.schema';
@@ -15,6 +16,9 @@ export interface IUserRepository {
   findByIds(ids: string[]): Promise<IUser[]>;
   findByEmail(email: string): Promise<IUser | null>;
   findByPhone(phone: string): Promise<IUser | null>;
+  findByUsername(username: string): Promise<IUser | null>;
+  /** Gives them the first free one made from their name, if they have none. */
+  giveUsername(user: IUser): Promise<IUser>;
   findByGoogleId(googleId: string): Promise<IUser | null>;
   findByAppleId(appleId: string): Promise<IUser | null>;
   update(id: string, data: IUpdateUser): Promise<IUser>;
@@ -80,6 +84,33 @@ class UserRepositoryImpl implements IUserRepository {
     return (rows[0] as unknown as IUser) ?? null;
   }
 
+  async findByUsername(username: string): Promise<IUser | null> {
+    const rows = await this.db.client
+      .select()
+      .from(UserSchema)
+      .where(eq(UserSchema.username, username))
+      .limit(1);
+    return (rows[0] as unknown as IUser) ?? null;
+  }
+
+  async giveUsername(user: IUser): Promise<IUser> {
+    if (user.username) return user;
+    for (const username of usernamesFor(user.name)) {
+      try {
+        const [row] = await this.db.client
+          .update(UserSchema)
+          .set({ username })
+          .where(and(eq(UserSchema.id, user.id), isNull(UserSchema.username)))
+          .returning();
+        // Nothing changed when another request got there first
+        return (row as unknown as IUser) ?? (await this.findById(user.id)) ?? user;
+      } catch (error) {
+        if (!isTaken(error)) throw error;
+      }
+    }
+    return user;
+  }
+
   async findByGoogleId(googleId: string): Promise<IUser | null> {
     const rows = await this.db.client
       .select()
@@ -101,6 +132,7 @@ class UserRepositoryImpl implements IUserRepository {
   async update(id: string, data: IUpdateUser): Promise<IUser> {
     const updateData: Partial<typeof UserSchema.$inferInsert> = {};
     if (data.name !== undefined) updateData.name = data.name;
+    if (data.username !== undefined) updateData.username = data.username;
     if (data.email !== undefined) updateData.email = data.email;
     if (data.phone !== undefined) updateData.phone = data.phone;
     if (data.avatarUrl !== undefined) updateData.avatarUrl = data.avatarUrl;
@@ -149,12 +181,16 @@ class UserRepositoryImpl implements IUserRepository {
         );
       }
       await run(sql`UPDATE expenses SET is_recurring = false, next_occurrence_at = NULL
-        WHERE paid_by = ${userId} AND is_recurring`);
+        WHERE (paid_by = ${userId} OR next_bill->>'paidBy' = ${userId}) AND is_recurring`);
+      await run(sql`DELETE FROM blocks WHERE blocker_id = ${userId} OR blocked_id = ${userId}`);
+      await run(sql`UPDATE reports SET reporter_id = NULL WHERE reporter_id = ${userId}`);
       await run(sql`DELETE FROM sessions WHERE user_id = ${userId}`);
       await run(sql`DELETE FROM device_tokens WHERE user_id = ${userId}`);
       await run(sql`DELETE FROM notification_preferences WHERE user_id = ${userId}`);
       await run(sql`DELETE FROM notifications WHERE user_id = ${userId}`);
-      await run(sql`UPDATE users SET name = 'Someone who left', email = NULL, phone = NULL,
+      await run(sql`UPDATE invites SET username = NULL
+        WHERE username = (SELECT username FROM users WHERE id = ${userId})`);
+      await run(sql`UPDATE users SET name = 'Someone who left', username = NULL, email = NULL, phone = NULL,
         avatar_url = NULL, google_id = NULL, apple_id = NULL WHERE id = ${userId}`);
     });
   }

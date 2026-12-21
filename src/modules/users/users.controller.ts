@@ -13,7 +13,7 @@ import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import UserService, { IUserService } from './users.service';
 import ExpenseService, { IExpenseService } from '@/modules/expenses/expenses.service';
 import ActivityService, { IActivityService } from '@/modules/activities/activities.service';
-import { UpdateUserSchema, UpdateUserDTO } from './users.dto';
+import { DeleteMeSchema, DeleteMeDTO, UpdateUserSchema, UpdateUserDTO } from './users.dto';
 import { IAuthenticatedRequest } from '@/common/types/interface';
 import { BadRequestException } from '@/common/exception';
 import { validateImageMagicBytes } from '@/common/utils/file-validator';
@@ -173,10 +173,10 @@ class UserController extends BaseController {
    *       '401':
    *         $ref: '#/components/responses/Unauthorized'
    */
-  @Delete('/me')
+  @Delete('/me', { validate: DeleteMeSchema })
   async deleteMe(req: Request) {
     const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
-    return this.userService.deleteMe(userId);
+    return this.userService.deleteMe(userId, (req.body as DeleteMeDTO)?.appleCode);
   }
 
   @Get('/search')

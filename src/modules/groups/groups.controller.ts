@@ -10,7 +10,14 @@ import {
 } from '@/common/decorators/controller.decorator';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import GroupService, { IGroupService } from './groups.service';
-import { CreateGroupSchema, CreateGroupDTO, UpdateGroupSchema, UpdateGroupDTO } from './groups.dto';
+import {
+  CreateGroupSchema,
+  CreateGroupDTO,
+  UpdateGroupSchema,
+  UpdateGroupDTO,
+  UpdateMemberRoleSchema,
+  UpdateMemberRoleDTO,
+} from './groups.dto';
 import { IAuthenticatedRequest } from '@/common/types/interface';
 
 /**
@@ -359,10 +366,10 @@ class GroupController extends BaseController {
    *       '401':
    *         $ref: '#/components/responses/Unauthorized'
    */
-  @Patch('/:groupId/members/:userId/role')
+  @Patch('/:groupId/members/:userId/role', { validate: UpdateMemberRoleSchema })
   async updateMemberRole(req: Request) {
     const adminId = (req as unknown as IAuthenticatedRequest).user?.id as string;
-    const { role } = req.body as { role: 'admin' | 'member' };
+    const { role } = req.body as UpdateMemberRoleDTO;
     return this.groupService.updateMemberRole(
       req.params['groupId'] as string,
       adminId,

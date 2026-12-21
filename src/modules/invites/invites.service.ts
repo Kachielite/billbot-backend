@@ -2,6 +2,7 @@ import { inject, injectable } from 'tsyringe';
 import { v4 as uuidv4 } from 'uuid';
 import { IInviteRepository } from './invites.repository';
 import { IInvite } from './invites.interface';
+import { IUser } from '@/modules/users/users.interface';
 import { CreateInviteDTO } from './invites.dto';
 import { IGeneralResponse } from '@/common/types/interface';
 import { IGroupRepository } from '@/modules/groups/groups.repository';
@@ -15,6 +16,7 @@ import { buildInviteEmail } from '@/common/lib/email/templates/invite.template';
 import { CONSTANTS } from '@/common/configuration/constants';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   InternalServerException,
   ResourceNotFoundException,
@@ -62,6 +64,17 @@ class InviteService implements IInviteService {
         throw new ForbiddenException('Only admins can invite members.');
       }
 
+      let named: IUser | null = null;
+      if (data.username) {
+        named = await this.userRepository.findByUsername(data.username);
+        if (!named)
+          throw new ResourceNotFoundException(
+            `Nobody has the username @${data.username}. Check the spelling.`,
+          );
+        if (await this.groupRepository.getMember(groupId, named.id))
+          throw new ConflictException(`@${data.username} is already in this group.`);
+      }
+
       const expiresAt = new Date(Date.now() + INVITE_EXPIRES_DAYS * 24 * 60 * 60 * 1000);
       const token = generateToken(32);
       const code = generateInviteCode();
@@ -72,6 +85,7 @@ class InviteService implements IInviteService {
         invitedBy,
         phone: data.phone ?? null,
         email: data.email ?? null,
+        username: data.username ?? null,
         token,
         code,
         expiresAt,
@@ -81,14 +95,15 @@ class InviteService implements IInviteService {
         invite_id: invite.id,
         phone: data.phone,
         email: data.email,
+        username: data.username,
       });
 
       // Check if the invited person is already on the platform
       const inviterName = inviter?.name ?? 'An All Even member';
       const inviteLink = `${CONSTANTS.APP_BASE_URL}/invites/join/${token}`;
 
-      if (data.email) {
-        const existingUser = await this.userRepository.findByEmail(data.email);
+      if (named || data.email) {
+        const existingUser = named ?? (await this.userRepository.findByEmail(data.email as string));
 
         if (existingUser) {
           // User is on the platform — send an in-app notification
@@ -98,11 +113,17 @@ class InviteService implements IInviteService {
               existingUser.id,
               'invite.received',
               `You've been invited to ${group.name}`,
-              `${inviterName} has invited you to join the group "${group.name}". Open the app to accept.`,
-              { group_id: groupId, invite_id: invite.id, invite_token: token },
+              `${inviterName} wants you in the group. Join to add expenses and see who owes who.`,
+              {
+                group_id: groupId,
+                invite_id: invite.id,
+                invite_token: token,
+                invited_by: invitedBy,
+              },
+              invitedBy,
             )
             .catch(() => {}); // fire-and-forget
-        } else {
+        } else if (data.email) {
           // User is not on the platform — send an email invitation
           logger.info(`Sending email invite to ${data.email} for group ${groupId}`);
           const { subject, html } = buildInviteEmail({
@@ -124,8 +145,14 @@ class InviteService implements IInviteService {
               existingUser.id,
               'invite.received',
               `You've been invited to ${group.name}`,
-              `${inviterName} has invited you to join the group "${group.name}". Open the app to accept.`,
-              { group_id: groupId, invite_id: invite.id, invite_token: token },
+              `${inviterName} wants you in the group. Join to add expenses and see who owes who.`,
+              {
+                group_id: groupId,
+                invite_id: invite.id,
+                invite_token: token,
+                invited_by: invitedBy,
+              },
+              invitedBy,
             )
             .catch(() => {});
         }
@@ -135,7 +162,11 @@ class InviteService implements IInviteService {
       logger.info(`Invite ${invite.id} created for group ${groupId} by user ${invitedBy}`);
       return invite;
     } catch (error) {
-      if (error instanceof ResourceNotFoundException || error instanceof ForbiddenException)
+      if (
+        error instanceof ResourceNotFoundException ||
+        error instanceof ForbiddenException ||
+        error instanceof ConflictException
+      )
         throw error;
       logger.error(`Error creating invite: ${error}`);
       throw new InternalServerException('Failed to create invite.');
@@ -285,8 +316,5 @@ class InviteService implements IInviteService {
     }
   }
 }
-
-// Import here to avoid circular refs
-import { ConflictException } from '@/common/exception';
 
 export default InviteService;

@@ -99,6 +99,20 @@
       "when": 1797760000000,
       "tag": "0013_group_currency",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797770000000,
+      "tag": "0014_safety_and_bills",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797770001000,
+      "tag": "0015_usernames",
+      "breakpoints": true
     }
   ]
 }

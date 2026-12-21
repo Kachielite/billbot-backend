@@ -28,6 +28,9 @@ export const CreateGroupSchema = z.object({
 });
 export type CreateGroupDTO = z.infer<typeof CreateGroupSchema>;
 
+export const UpdateMemberRoleSchema = z.object({ role: z.enum(['admin', 'member']) });
+export type UpdateMemberRoleDTO = z.infer<typeof UpdateMemberRoleSchema>;
+
 export const GroupBalanceSchema = z.object({
   total_owed: z.number(),
   total_owed_to_me: z.number(),

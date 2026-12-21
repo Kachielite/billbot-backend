@@ -41,7 +41,11 @@ class AuthService implements IAuthService {
     logger.info('Google sign-in request received');
     try {
       // Verify with Google
-      const audience = [CONSTANTS.GOOGLE_CLIENT_ID, CONSTANTS.WEB_CLIENT_ID].filter(Boolean);
+      // Several, split by commas, so installed copies keep working when the app moves on
+      const audience = [CONSTANTS.GOOGLE_CLIENT_ID, CONSTANTS.WEB_CLIENT_ID]
+        .flatMap((ids) => ids.split(','))
+        .map((id) => id.trim())
+        .filter(Boolean);
       const ticket = await googleClient.verifyIdToken({
         idToken: payload.idToken,
         audience,

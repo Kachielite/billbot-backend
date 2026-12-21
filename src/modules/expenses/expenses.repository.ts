@@ -41,7 +41,7 @@ export interface IExpenseRepository {
   }): Promise<IExpense>;
   update(
     id: string,
-    data: Partial<Pick<IExpense, 'amount' | 'description' | 'categoryId' | 'paidBy'>>,
+    data: Partial<Pick<IExpense, 'amount' | 'description' | 'categoryId' | 'paidBy' | 'poolId'>>,
   ): Promise<IExpense>;
   /** Throws away everyone's share and saves new ones. */
   replaceShares(
@@ -84,8 +84,23 @@ export interface IExpenseRepository {
   getDueRecurring(): Promise<IExpense[]>;
   updateRecurring(
     id: string,
-    data: { nextOccurrenceAt?: Date | null; isRecurring?: boolean },
+    data: Partial<
+      Pick<
+        IExpense,
+        | 'nextOccurrenceAt'
+        | 'isRecurring'
+        | 'recurrenceFrequency'
+        | 'recurrenceEndDate'
+        | 'nextBill'
+      >
+    >,
   ): Promise<void>;
+  /** Nobody is left to pay for these once the person goes. */
+  stopBillsPaidBy(userId: string, groupId: string): Promise<void>;
+  /** Every expense in a folder, with only what's needed to move it. */
+  datesInPool(poolId: string): Promise<Array<{ id: string; createdAt: Date }>>;
+  /** People who paid for or share something in a folder. */
+  peopleInPool(poolId: string): Promise<string[]>;
   findUpcomingRecurringForUser(
     userId: string,
     limit: number,
@@ -467,12 +482,42 @@ class ExpenseRepositoryImpl implements IExpenseRepository {
 
   async updateRecurring(
     id: string,
-    data: { nextOccurrenceAt?: Date | null; isRecurring?: boolean },
+    data: Partial<
+      Pick<
+        IExpense,
+        | 'nextOccurrenceAt'
+        | 'isRecurring'
+        | 'recurrenceFrequency'
+        | 'recurrenceEndDate'
+        | 'nextBill'
+      >
+    >,
   ): Promise<void> {
-    const updateData: Partial<typeof ExpenseSchema.$inferInsert> = {};
-    if (data.nextOccurrenceAt !== undefined) updateData.nextOccurrenceAt = data.nextOccurrenceAt;
-    if (data.isRecurring !== undefined) updateData.isRecurring = data.isRecurring;
-    await this.db.client.update(ExpenseSchema).set(updateData).where(eq(ExpenseSchema.id, id));
+    await this.db.client.update(ExpenseSchema).set(data).where(eq(ExpenseSchema.id, id));
+  }
+
+  async stopBillsPaidBy(userId: string, groupId: string): Promise<void> {
+    await this.db.client.execute(
+      sql`UPDATE expenses SET is_recurring = false, next_occurrence_at = NULL
+        WHERE is_recurring AND (paid_by = ${userId} OR next_bill->>'paidBy' = ${userId})
+          AND pool_id IN (SELECT id FROM expense_pools WHERE group_id = ${groupId})`,
+    );
+  }
+
+  async datesInPool(poolId: string): Promise<Array<{ id: string; createdAt: Date }>> {
+    return this.db.client
+      .select({ id: ExpenseSchema.id, createdAt: ExpenseSchema.createdAt })
+      .from(ExpenseSchema)
+      .where(eq(ExpenseSchema.poolId, poolId));
+  }
+
+  async peopleInPool(poolId: string): Promise<string[]> {
+    const { rows } = await this.db.client.execute(
+      sql`SELECT paid_by AS id FROM expenses WHERE pool_id = ${poolId}
+        UNION SELECT s.owed_by FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
+          WHERE e.pool_id = ${poolId}`,
+    );
+    return rows.map((r) => r.id as string).filter(Boolean);
   }
 
   async findUpcomingRecurringForUser(

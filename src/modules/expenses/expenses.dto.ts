@@ -45,6 +45,18 @@ export const UpdateExpenseSchema = z.object({
 
 export type UpdateExpenseDTO = z.infer<typeof UpdateExpenseSchema>;
 
+/** Changes a repeating bill from the next one on. Anything left out stays as it is. */
+export const UpdateRecurrenceSchema = z.object({
+  frequency: z.nativeEnum(RecurrenceFrequency).optional(),
+  endDate: z.string().datetime().nullable().optional(),
+  amount: z.number().positive('Amount must be positive').optional(),
+  paidBy: z.string().uuid().optional(),
+  description: z.string().max(255).nullable().optional(),
+  categoryId: z.string().uuid().nullable().optional(),
+  splits: z.array(SplitEntrySchema).min(1).optional(),
+});
+export type UpdateRecurrenceDTO = z.infer<typeof UpdateRecurrenceSchema>;
+
 export const ExpenseResponseSchema = z.object({
   id: z.string(),
   pool_id: z.string(),
@@ -62,6 +74,16 @@ export const ExpenseResponseSchema = z.object({
   recurrence_end_date: z.date().nullable(),
   recurrence_parent_id: z.string().nullable(),
   next_occurrence_at: z.date().nullable(),
+  /** Set when the next one will differ from this expense. */
+  next_bill: z
+    .object({
+      amount: z.string(),
+      paid_by: z.string(),
+      description: z.string().nullable(),
+      category_id: z.string().nullable(),
+      splits: z.array(z.object({ owed_by: z.string(), amount: z.string() })),
+    })
+    .nullable(),
   splits: z.array(z.any()).optional(),
 });
 export type ExpenseResponseDTO = z.infer<typeof ExpenseResponseSchema>;

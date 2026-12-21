@@ -20,6 +20,8 @@ export interface INotificationService {
     title: string,
     body: string,
     metadata?: Record<string, unknown>,
+    /** Who caused it. Nothing is sent if the person has blocked them. */
+    from?: string,
   ): Promise<void>;
   listNotifications(
     userId: string,
@@ -83,9 +85,11 @@ class NotificationService implements INotificationService {
     title: string,
     body: string,
     metadata: Record<string, unknown> = {},
+    from?: string,
   ): Promise<void> {
     logger.info(`Creating notification for user ${userId}, type: ${type}, title: "${title}"`);
     try {
+      if (from && (await this.notificationRepository.hasBlocked(userId, from))) return;
       const data: ICreateNotification = { id: uuidv4(), userId, type, title, body, metadata };
       await this.notificationRepository.create(data);
       logger.info(`Notification created for user ${userId}`);

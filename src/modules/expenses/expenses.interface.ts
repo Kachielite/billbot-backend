@@ -14,6 +14,18 @@ export interface IExpense {
   recurrenceEndDate: Date | null;
   recurrenceParentId: string | null;
   nextOccurrenceAt: Date | null;
+  nextBill: INextBill | null;
+}
+
+/** What a repeating bill will be from the next one on, after someone changed it. */
+export interface INextBill {
+  amount: string;
+  paidBy: string;
+  description: string | null;
+  categoryId: string | null;
+  splits: Array<{ userId: string; amount: string }>;
+  /** When it was changed. */
+  at: string;
 }
 
 export interface IExpenseSplit {

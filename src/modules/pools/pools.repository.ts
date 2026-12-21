@@ -13,6 +13,7 @@ export interface IPoolRepository {
     name: string;
     description?: string | null;
     createdBy: string;
+    createdAt?: Date;
   }): Promise<IPool>;
   findById(id: string): Promise<IPool | null>;
   /** Makes money changes in a tab queue up behind each other. Only useful inside a transaction. */
@@ -41,6 +42,10 @@ export interface IPoolRepository {
     }>
   >;
   getMember(poolId: string, userId: string): Promise<IPoolMember | null>;
+  /** Who is in each folder. */
+  getMemberIds(poolIds: string[]): Promise<Map<string, string[]>>;
+  /** Lets a folder be deleted without taking its past payments and history along. */
+  keepHistory(pool: IPool, movedTo: string | null): Promise<void>;
   delete(id: string): Promise<void>;
 }
 
@@ -54,6 +59,7 @@ class PoolRepositoryImpl implements IPoolRepository {
     name: string;
     description?: string | null;
     createdBy: string;
+    createdAt?: Date;
   }): Promise<IPool> {
     const [row] = await this.db.client.insert(ExpensePoolSchema).values(data).returning();
     return row as unknown as IPool;
@@ -168,6 +174,28 @@ class PoolRepositoryImpl implements IPoolRepository {
       .where(and(eq(PoolMemberSchema.poolId, poolId), eq(PoolMemberSchema.userId, userId)))
       .limit(1);
     return (rows[0] as unknown as IPoolMember) ?? null;
+  }
+
+  async getMemberIds(poolIds: string[]): Promise<Map<string, string[]>> {
+    const people = new Map<string, string[]>(poolIds.map((id) => [id, []]));
+    if (poolIds.length === 0) return people;
+    const rows = await this.db.client
+      .select({ poolId: PoolMemberSchema.poolId, userId: PoolMemberSchema.userId })
+      .from(PoolMemberSchema)
+      .where(inArray(PoolMemberSchema.poolId, poolIds));
+    for (const { poolId, userId } of rows) people.get(poolId)?.push(userId);
+    return people;
+  }
+
+  async keepHistory(pool: IPool, movedTo: string | null): Promise<void> {
+    await this.db.client.execute(
+      sql`UPDATE settlements SET pool_id = NULL, group_id = ${pool.groupId}
+        WHERE pool_id = ${pool.id}`,
+    );
+    if (!movedTo) return;
+    await this.db.client.execute(
+      sql`UPDATE activities SET pool_id = ${movedTo} WHERE pool_id = ${pool.id}`,
+    );
   }
 
   async delete(id: string): Promise<void> {

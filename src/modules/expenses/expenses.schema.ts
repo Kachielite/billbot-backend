@@ -1,7 +1,8 @@
-import { boolean, numeric, pgTable, text, timestamp, varchar } from 'drizzle-orm/pg-core';
+import { boolean, jsonb, numeric, pgTable, text, timestamp, varchar } from 'drizzle-orm/pg-core';
 import { ExpensePoolSchema } from '@/modules/pools/pools.schema';
 import { UserSchema } from '@/modules/users/users.schema';
 import { CategorySchema } from '@/modules/categories/categories.schema';
+import type { INextBill } from './expenses.interface';
 
 export const ExpenseSchema = pgTable('expenses', {
   id: text('id').primaryKey(),
@@ -22,6 +23,7 @@ export const ExpenseSchema = pgTable('expenses', {
   recurrenceEndDate: timestamp('recurrence_end_date', { withTimezone: true }),
   recurrenceParentId: text('recurrence_parent_id'), // null on parent; set on auto-generated instances
   nextOccurrenceAt: timestamp('next_occurrence_at', { withTimezone: true }),
+  nextBill: jsonb('next_bill').$type<INextBill>(), // null while the next one is the same as this
 });
 
 export const ExpenseSplitSchema = pgTable('expense_splits', {

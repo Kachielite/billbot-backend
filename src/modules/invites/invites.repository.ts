@@ -11,6 +11,7 @@ export interface IInviteRepository {
     invitedBy: string;
     phone?: string | null;
     email?: string | null;
+    username?: string | null;
     token: string;
     code: string;
     expiresAt: Date;
@@ -32,6 +33,7 @@ class InviteRepositoryImpl implements IInviteRepository {
     invitedBy: string;
     phone?: string | null;
     email?: string | null;
+    username?: string | null;
     token: string;
     code: string;
     expiresAt: Date;

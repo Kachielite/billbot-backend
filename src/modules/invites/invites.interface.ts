@@ -4,6 +4,7 @@ export interface IInvite {
   invitedBy: string | null;
   phone: string | null;
   email: string | null;
+  username: string | null;
   token: string;
   code: string;
   status: string;
