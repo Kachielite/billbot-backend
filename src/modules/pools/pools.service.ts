@@ -14,6 +14,8 @@ import {
   ResourceNotFoundException,
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
+import Database from '@/common/lib/database';
+import { isTabForMonth, monthOfTab, nameForMonth } from '@/common/utils/month-tab';
 import { getCurrencySymbol } from '@/common/utils/currency';
 
 export interface IPoolResponse {
@@ -39,6 +41,7 @@ export interface IPoolService {
       IPoolResponse & {
         activity_status: 'empty' | 'ongoing' | 'settled';
         expense_count: number;
+        member_ids: string[];
         balance: {
           total_owed: number;
           total_owed_to_me: number;
@@ -70,6 +73,7 @@ class PoolService implements IPoolService {
     @inject('IGroupRepository') private groupRepository: IGroupRepository,
     @inject('IExpenseRepository') private expenseRepository: IExpenseRepository,
     @inject(WebhookDispatcher) private webhookDispatcher: WebhookDispatcher,
+    @inject(Database) private db: Database,
   ) {}
 
   async createPool(groupId: string, userId: string, data: CreatePoolDTO): Promise<IPoolResponse> {
@@ -139,6 +143,7 @@ class PoolService implements IPoolService {
       IPoolResponse & {
         activity_status: 'empty' | 'ongoing' | 'settled';
         expense_count: number;
+        member_ids: string[];
         balance: {
           total_owed: number;
           total_owed_to_me: number;
@@ -163,10 +168,11 @@ class PoolService implements IPoolService {
       const offset = (page - 1) * limit;
       const { pools, total } = await this.poolRepository.findByGroup(groupId, limit, offset);
       const poolIds = pools.map((p) => p.id);
-      const [activityMap, expenseCountMap, poolBalanceMap] = await Promise.all([
+      const [activityMap, expenseCountMap, poolBalanceMap, memberIds] = await Promise.all([
         this.expenseRepository.getActivityStatusByPools(poolIds),
         this.expenseRepository.getExpenseCountByPools(poolIds),
         this.expenseRepository.getPoolBalancesForUser(userId, poolIds),
+        this.poolRepository.getMemberIds(poolIds),
       ]);
 
       logger.info(`Found ${total} total pool(s) for group ${groupId}, returning ${pools.length}`);
@@ -181,6 +187,7 @@ class PoolService implements IPoolService {
             ...this.mapPool(p),
             activity_status: activityMap.get(p.id) ?? 'empty',
             expense_count: expenseCountMap.get(p.id) ?? 0,
+            member_ids: memberIds.get(p.id) ?? [],
             balance: {
               total_owed: bal.totalOwed,
               total_owed_to_me: bal.totalOwedToMe,
@@ -245,9 +252,15 @@ class PoolService implements IPoolService {
       }
 
       const groupMember = await this.groupRepository.getMember(pool.groupId, userId);
-      if (!groupMember || groupMember.role !== 'admin') {
-        logger.warn(`User ${userId} is not an admin of group ${pool.groupId} — update pool denied`);
-        throw new ForbiddenException('Only admins can update a pool.');
+      if (!groupMember || (groupMember.role !== 'admin' && pool.createdBy !== userId)) {
+        logger.warn(`User ${userId} may not change pool ${poolId} — update denied`);
+        throw new ForbiddenException('Only whoever made this folder or runs the group can.');
+      }
+
+      const { memberIds } = data;
+      if (memberIds) await this.db.transaction(() => this.setMembers(pool, memberIds));
+      if ([data.name, data.description, data.status].every((v) => v === undefined)) {
+        return this.mapPool(pool);
       }
 
       const updated = await this.poolRepository.update(poolId, {
@@ -264,10 +277,34 @@ class PoolService implements IPoolService {
       logger.info(`Pool ${poolId} updated successfully by user ${userId}`);
       return this.mapPool(updated);
     } catch (error) {
-      if (error instanceof ResourceNotFoundException || error instanceof ForbiddenException)
+      if (
+        error instanceof ResourceNotFoundException ||
+        error instanceof ForbiddenException ||
+        error instanceof BadRequestException
+      )
         throw error;
       logger.error(`Error updating pool: ${error}`);
       throw new InternalServerException('Failed to update pool.');
+    }
+  }
+
+  /** Makes these the people in a folder. Anyone sharing an expense in it has to stay. */
+  private async setMembers(pool: IPool, memberIds: string[]): Promise<void> {
+    await this.poolRepository.lock(pool.id);
+    const now = await this.poolRepository.getMembers(pool.id);
+    const needed = await this.expenseRepository.peopleInPool(pool.id);
+    for (const person of now.filter((m) => !memberIds.includes(m.userId))) {
+      if (needed.includes(person.userId)) {
+        throw new BadRequestException(`${person.name} shares an expense in here, so they stay.`);
+      }
+      await this.poolRepository.removeMember(pool.id, person.userId);
+    }
+    for (const id of new Set(memberIds)) {
+      if (now.some((m) => m.userId === id)) continue;
+      if (!(await this.groupRepository.getMember(pool.groupId, id))) {
+        throw new BadRequestException('Everyone in a folder has to be in the group.');
+      }
+      await this.poolRepository.addMember(pool.id, id);
     }
   }
 
@@ -371,26 +408,20 @@ class PoolService implements IPoolService {
         throw new ResourceNotFoundException('Pool not found.');
       }
 
-      const admin = await this.groupRepository.getMember(pool.groupId, userId);
-      if (!admin || admin.role !== 'admin') {
-        logger.warn(`User ${userId} is not an admin of group ${pool.groupId} — delete pool denied`);
-        throw new ForbiddenException('Only admins can delete a pool.');
+      const member = await this.groupRepository.getMember(pool.groupId, userId);
+      if (!member || (member.role !== 'admin' && pool.createdBy !== userId)) {
+        logger.warn(`User ${userId} may not delete pool ${poolId} — delete denied`);
+        throw new ForbiddenException('Only whoever made this folder or runs the group can.');
       }
 
-      const expenseCountMap = await this.expenseRepository.getExpenseCountByPools([poolId]);
-      const expenseCount = expenseCountMap.get(poolId) ?? 0;
-
-      if (expenseCount === 0) {
+      await this.db.transaction(async () => {
+        await this.poolRepository.lockGroup(pool.groupId);
+        await this.empty(pool, userId);
         await this.poolRepository.delete(poolId);
-        this.webhookDispatcher.dispatch(pool.groupId, 'pool.deleted', { pool_id: poolId });
-        logger.info(`Pool ${poolId} hard-deleted by user ${userId}`);
-        return { success: true, message: 'Pool deleted.', data: null };
-      }
-
-      await this.poolRepository.update(poolId, { status: 'archived' });
-      this.webhookDispatcher.dispatch(pool.groupId, 'pool.archived', { pool_id: poolId });
-      logger.info(`Pool ${poolId} archived by user ${userId} (has ${expenseCount} expense(s))`);
-      return { success: true, message: 'Pool archived.', data: null };
+      });
+      this.webhookDispatcher.dispatch(pool.groupId, 'pool.deleted', { pool_id: poolId });
+      logger.info(`Pool ${poolId} deleted by user ${userId}`);
+      return { success: true, message: 'Pool deleted.', data: null };
     } catch (error) {
       if (
         error instanceof ResourceNotFoundException ||
@@ -401,6 +432,45 @@ class PoolService implements IPoolService {
       logger.error(`Error deleting pool: ${error}`);
       throw new InternalServerException('Failed to delete pool.');
     }
+  }
+
+  /** Moves each expense to the folder for its month. What anyone owes stays exactly the same. */
+  private async empty(pool: IPool, userId: string): Promise<void> {
+    const expenses = await this.expenseRepository.datesInPool(pool.id);
+    if (expenses.length > 0 && monthOfTab(pool.name) !== null) {
+      throw new BadRequestException('A month can’t be deleted while there are expenses in it.');
+    }
+    if (await this.expenseRepository.hasPaymentsWaiting(pool.groupId, pool.id)) {
+      throw new BadRequestException(
+        'A payment for this folder is waiting to be confirmed. Sort that out first.',
+      );
+    }
+    const people = (await this.poolRepository.getMembers(pool.id)).map((m) => m.userId);
+    const { pools } = await this.poolRepository.findByGroup(pool.groupId, 1000, 0);
+    const others = pools.filter((p) => p.id !== pool.id);
+    const used = new Set<string>();
+    for (const expense of expenses) {
+      let month = others.find((p) => isTabForMonth(p, expense.createdAt));
+      if (!month) {
+        month = await this.poolRepository.create({
+          id: uuidv4(),
+          groupId: pool.groupId,
+          name: nameForMonth(others, expense.createdAt),
+          createdBy: userId,
+          createdAt: expense.createdAt,
+        });
+        others.unshift(month);
+      }
+      if (!used.has(month.id)) {
+        used.add(month.id);
+        const already = (await this.poolRepository.getMembers(month.id)).map((m) => m.userId);
+        for (const id of people.filter((p) => !already.includes(p))) {
+          await this.poolRepository.addMember(month.id, id);
+        }
+      }
+      await this.expenseRepository.update(expense.id, { poolId: month.id });
+    }
+    await this.poolRepository.keepHistory(pool, [...used][0] ?? others[0]?.id ?? null);
   }
 
   private mapPool(p: IPool) {

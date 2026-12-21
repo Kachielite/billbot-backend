@@ -10,7 +10,12 @@ import {
 } from '@/common/decorators/controller.decorator';
 import { ROUTER_TOKENS } from '@/common/constants/router.tokens';
 import ExpenseService, { IExpenseService } from './expenses.service';
-import { UpdateExpenseSchema, UpdateExpenseDTO } from './expenses.dto';
+import {
+  UpdateExpenseSchema,
+  UpdateExpenseDTO,
+  UpdateRecurrenceSchema,
+  UpdateRecurrenceDTO,
+} from './expenses.dto';
 import { receiveExpense, upload } from './expenses.upload';
 import { IAuthenticatedRequest } from '@/common/types/interface';
 import { BadRequestException } from '@/common/exception';
@@ -413,6 +418,32 @@ class ExpenseController extends BaseController {
   async cancelRecurrence(req: Request) {
     const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
     return this.expenseService.cancelRecurrence(req.params['expenseId'] as string, userId);
+  }
+
+  /**
+   * @swagger
+   * /pools/{poolId}/expenses/{expenseId}/recurrence:
+   *   patch:
+   *     tags: [Expenses]
+   *     summary: Change a repeating bill
+   *     description: |
+   *       Counts from the next one. The expense itself, and any already made from it, stay as
+   *       they are, so this works even after someone has paid. For whoever paid it, added it
+   *       or runs the group.
+   *     security:
+   *       - bearerAuth: []
+   *     responses:
+   *       '200':
+   *         description: The expense, with `next_bill` set if the next one will differ
+   */
+  @Patch('/:poolId/expenses/:expenseId/recurrence', { validate: UpdateRecurrenceSchema })
+  async updateRecurrence(req: Request) {
+    const userId = (req as unknown as IAuthenticatedRequest).user?.id as string;
+    return this.expenseService.updateRecurrence(
+      req.params['expenseId'] as string,
+      userId,
+      req.body as UpdateRecurrenceDTO,
+    );
   }
 }
 

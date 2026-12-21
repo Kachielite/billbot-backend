@@ -4,6 +4,7 @@ import Database from '@/common/lib/database';
 import { NotificationSchema } from './notifications.schema';
 import { DeviceTokenSchema } from './device-tokens.schema';
 import { NotificationPreferencesSchema } from './notification-preferences.schema';
+import { BlockSchema } from '@/modules/safety/safety.schema';
 import { ReminderLogSchema } from './reminder-logs.schema';
 import {
   INotification,
@@ -15,6 +16,7 @@ import {
 
 export interface INotificationRepository {
   create(data: ICreateNotification): Promise<INotification>;
+  hasBlocked(userId: string, other: string): Promise<boolean>;
   findByUser(userId: string, limit: number, offset: number): Promise<INotification[]>;
   countByUser(userId: string): Promise<number>;
   countUnreadByUser(userId: string): Promise<number>;
@@ -54,6 +56,15 @@ class NotificationRepositoryImpl implements INotificationRepository {
       })
       .returning();
     return row as unknown as INotification;
+  }
+
+  async hasBlocked(userId: string, other: string): Promise<boolean> {
+    const rows = await this.db.client
+      .select({ id: BlockSchema.blockedId })
+      .from(BlockSchema)
+      .where(and(eq(BlockSchema.blockerId, userId), eq(BlockSchema.blockedId, other)))
+      .limit(1);
+    return rows.length > 0;
   }
 
   async findByUser(userId: string, limit: number, offset: number): Promise<INotification[]> {

@@ -84,9 +84,12 @@ jobs:
             CLOUDINARY_API_KEY=${{ secrets.CLOUDINARY_API_KEY }}
             CLOUDINARY_API_SECRET=${{ secrets.CLOUDINARY_API_SECRET }}
             OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}
-            GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
+            GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }},1018582631099-gufief8lo2tau8vnqrjd4ta9cp1gfm1t.apps.googleusercontent.com
             WEB_CLIENT_ID=${{ secrets.WEB_CLIENT_ID }}
             APPLE_BUNDLE_ID=${{ secrets.APPLE_BUNDLE_ID }}
+            APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}
+            APPLE_KEY_ID=${{ secrets.APPLE_KEY_ID }}
+            APPLE_PRIVATE_KEY=${{ secrets.APPLE_PRIVATE_KEY }}
             APP_BASE_URL=${{ secrets.APP_BASE_URL }}
             FRONTEND_ORIGIN=${{ secrets.FRONTEND_ORIGIN }}
             REVIEW_EMAIL=${{ secrets.REVIEW_EMAIL }}

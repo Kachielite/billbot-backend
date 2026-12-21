@@ -1,6 +1,8 @@
 export interface IUser {
   id: string;
   name: string;
+  /** Missing until they first open the app. */
+  username: string | null;
   phone: string | null;
   email: string | null;
   avatarUrl: string | null;
@@ -24,6 +26,7 @@ export interface ICreateUser {
 
 export interface IUpdateUser {
   name?: string;
+  username?: string;
   email?: string | null;
   phone?: string | null;
   avatarUrl?: string | null;

@@ -1,8 +1,19 @@
 import { inject, injectable } from 'tsyringe';
 import { v4 as uuidv4 } from 'uuid';
 import { IExpenseRepository } from './expenses.repository';
-import { IExpense, IExpenseFilter, IExpenseSplit, IParsedReceipt } from './expenses.interface';
-import { CreateExpenseDTO, ExpenseResponseDTO, UpdateExpenseDTO } from './expenses.dto';
+import {
+  IExpense,
+  IExpenseFilter,
+  IExpenseSplit,
+  INextBill,
+  IParsedReceipt,
+} from './expenses.interface';
+import {
+  CreateExpenseDTO,
+  ExpenseResponseDTO,
+  UpdateExpenseDTO,
+  UpdateRecurrenceDTO,
+} from './expenses.dto';
 import { RecurrenceFrequency } from './expenses.enum';
 import { IPagination, IGeneralResponse } from '@/common/types/interface';
 import { IPoolRepository } from '@/modules/pools/pools.repository';
@@ -64,6 +75,11 @@ export interface IExpenseService {
   ): Promise<ExpenseResponseDTO & { splits: unknown[] }>;
   deleteExpense(expenseId: string, userId: string): Promise<{ success: boolean; message: string }>;
   cancelRecurrence(expenseId: string, userId: string): Promise<IGeneralResponse<null>>;
+  updateRecurrence(
+    expenseId: string,
+    userId: string,
+    data: UpdateRecurrenceDTO,
+  ): Promise<ExpenseResponseDTO>;
   listUpcomingExpenses(
     userId: string,
     page: number,
@@ -206,6 +222,7 @@ class ExpenseService implements IExpenseService {
               currency,
               description: data.description ?? null,
             },
+            userId,
           )
           .catch(() => {});
       }
@@ -582,13 +599,7 @@ class ExpenseService implements IExpenseService {
         throw new ResourceNotFoundException('Expense not found.');
       }
 
-      const member = await this.poolRepository.getMember(expense.poolId, userId);
-      if (!member) {
-        logger.warn(`User ${userId} is not a member of pool ${expense.poolId}`);
-        throw new ForbiddenException('You are not a member of this pool.');
-      }
-
-      this.assertCanChange(expense, userId);
+      await this.assertCanChangeBill(expense, userId);
 
       if (!expense.isRecurring) {
         logger.warn(`Expense ${expenseId} is not recurring — cannot cancel`);
@@ -616,6 +627,106 @@ class ExpenseService implements IExpenseService {
       logger.error(`Error cancelling recurrence: ${error}`);
       throw new InternalServerException('Failed to cancel recurring expense.');
     }
+  }
+
+  async updateRecurrence(
+    expenseId: string,
+    userId: string,
+    data: UpdateRecurrenceDTO,
+  ): Promise<ExpenseResponseDTO> {
+    logger.info(`Change recurrence of expense ${expenseId} requested by user ${userId}`);
+    const found = await this.expenseRepository.findById(expenseId);
+    if (!found) throw new ResourceNotFoundException('Expense not found.');
+    await this.assertCanChangeBill(found, userId);
+    if (data.categoryId && !(await this.categoryRepository.findById(data.categoryId))) {
+      throw new BadRequestException('Invalid categoryId — category not found.');
+    }
+
+    const changed = await this.db.transaction(async () => {
+      // The scheduler takes the same lock, so a bill can't be made halfway through a change
+      await this.poolRepository.lock(found.poolId);
+      const bill = await this.expenseRepository.findById(expenseId);
+      if (!bill?.isRecurring || !bill.nextOccurrenceAt) {
+        throw new BadRequestException('This expense is not set as recurring.');
+      }
+
+      const often = data.frequency ?? (bill.recurrenceFrequency as RecurrenceFrequency);
+      const nextAt =
+        often === bill.recurrenceFrequency
+          ? bill.nextOccurrenceAt
+          : nextAfterNow(bill.createdAt, often);
+      const endDate =
+        data.endDate === undefined
+          ? bill.recurrenceEndDate
+          : data.endDate && new Date(data.endDate);
+      if (endDate && endDate < nextAt) {
+        throw new BadRequestException('It would end before the next one. Pick a later end date.');
+      }
+
+      await this.expenseRepository.updateRecurring(expenseId, {
+        recurrenceFrequency: often,
+        recurrenceEndDate: endDate || null,
+        nextOccurrenceAt: nextAt,
+        nextBill: await this.nextBill(bill, data),
+      });
+      return (await this.expenseRepository.findById(expenseId)) as IExpense;
+    });
+    const emojis = await this.buildCategoryEmojiMap([changed]);
+    return this.mapToDTO(changed, changed.categoryId ? emojis.get(changed.categoryId) : null);
+  }
+
+  /** What the next bill will be, or null while nothing but its timing has changed. */
+  private async nextBill(bill: IExpense, data: UpdateRecurrenceDTO): Promise<INextBill | null> {
+    const { amount, paidBy, description, categoryId, splits } = data;
+    if ([amount, paidBy, description, categoryId, splits].every((v) => v === undefined)) {
+      return bill.nextBill;
+    }
+    const now = bill.nextBill ?? {
+      amount: bill.amount,
+      paidBy: bill.paidBy as string,
+      description: bill.description,
+      categoryId: bill.categoryId,
+      splits: (await this.expenseRepository.getSplitsByExpense(bill.id)).map((s) => ({
+        userId: s.owedBy as string,
+        amount: s.amount,
+      })),
+    };
+    const next = {
+      ...now,
+      amount: (amount ?? parseFloat(now.amount)).toFixed(2),
+      paidBy: paidBy ?? now.paidBy,
+      description: description === undefined ? now.description : description,
+      categoryId: categoryId === undefined ? now.categoryId : categoryId,
+      at: new Date().toISOString(),
+    };
+
+    const pool = await this.poolRepository.findById(bill.poolId);
+    const groupId = pool?.groupId as string;
+    const people = (await this.groupRepository.getMembersForGroups([groupId])).get(groupId) ?? [];
+    const ids = people.map((p) => p.user_id);
+    if (!ids.includes(next.paidBy)) {
+      throw new BadRequestException('Whoever pays must be a member of the group.');
+    }
+    if (splits) {
+      return { ...next, splits: checkSplits(splits, parseFloat(next.amount), ids) };
+    }
+    if (next.amount !== now.amount) {
+      const amounts = now.splits.map((s) => parseFloat(s.amount));
+      if (Math.max(...amounts) - Math.min(...amounts) > ROUNDING_TOLERANCE) {
+        throw new BadRequestException('Say how to split the new amount.');
+      }
+      const sharers = now.splits.map((s) => s.userId);
+      return { ...next, splits: splitEqually(parseFloat(next.amount), sharers, next.paidBy) };
+    }
+    return next;
+  }
+
+  /** Whoever paid or added a bill can change it, and so can whoever runs the group. */
+  private async assertCanChangeBill(expense: IExpense, userId: string): Promise<void> {
+    const pool = await this.poolRepository.findById(expense.poolId);
+    const member = pool && (await this.groupRepository.getMember(pool.groupId, userId));
+    if (!member) throw new ForbiddenException('You are not a member of this group.');
+    if (member.role !== 'admin') this.assertCanChange(expense, userId);
   }
 
   async listUpcomingExpenses(
@@ -740,6 +851,13 @@ class ExpenseService implements IExpenseService {
       recurrence_end_date: expense.recurrenceEndDate,
       recurrence_parent_id: expense.recurrenceParentId,
       next_occurrence_at: expense.nextOccurrenceAt,
+      next_bill: expense.nextBill && {
+        amount: expense.nextBill.amount,
+        paid_by: expense.nextBill.paidBy,
+        description: expense.nextBill.description,
+        category_id: expense.nextBill.categoryId,
+        splits: expense.nextBill.splits.map((s) => ({ owed_by: s.userId, amount: s.amount })),
+      },
     };
   }
 }
@@ -762,6 +880,13 @@ function checkSplits(
     );
   }
   return splits.map((s) => ({ userId: s.userId, amount: s.amount.toFixed(2) }));
+}
+
+/** The next time a bill falls due after now, counted from when it was first added. */
+function nextAfterNow(start: Date, frequency: RecurrenceFrequency): Date {
+  let next = computeNextOccurrence(start, frequency);
+  while (next <= new Date()) next = computeNextOccurrence(next, frequency);
+  return next;
 }
 
 /**

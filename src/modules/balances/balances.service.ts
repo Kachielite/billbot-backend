@@ -293,6 +293,7 @@ class BalanceService implements IBalanceService {
       `Time to pay ${debt.to.name}`,
       `You owe ${debt.to.name} ${amount}.`,
       { action: 'pay', group_id: groupId, to_user: fromUser, amount: debt.amount.toString() },
+      fromUser,
     );
     return { success: true, message: 'Reminder sent.', data: null };
   }

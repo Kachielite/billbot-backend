@@ -16,6 +16,12 @@ export const CONSTANTS = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   WEB_CLIENT_ID: process.env.WEB_CLIENT_ID || '',
   APPLE_BUNDLE_ID: process.env.APPLE_BUNDLE_ID || 'app.billbot',
+  // Lets a deleted account be disconnected from Apple. The key is the .p8 file in base64.
+  APPLE_TEAM_ID: process.env.APPLE_TEAM_ID || '',
+  APPLE_KEY_ID: process.env.APPLE_KEY_ID || '',
+  APPLE_PRIVATE_KEY: process.env.APPLE_PRIVATE_KEY || '',
+  /** Where reports go. */
+  SUPPORT_EMAIL: process.env.SUPPORT_EMAIL || 'support@one-centre.com',
   APP_BASE_URL: process.env.APP_BASE_URL || 'http://localhost:3000',
   FRONTEND_ORIGIN: process.env.FRONTEND_ORIGIN || 'http://localhost:3001',
   // The App Review test account. Password sign-in stays closed unless both are set.

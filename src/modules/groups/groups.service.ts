@@ -14,6 +14,7 @@ import {
   ResourceNotFoundException,
 } from '@/common/exception';
 import logger from '@/common/lib/logger';
+import Database from '@/common/lib/database';
 import { generateInviteCode } from '@/common/utils/otp-generator';
 import { getCurrency, knownCurrency } from '@/common/utils/currency';
 import { IUserRepository } from '@/modules/users/users.repository';
@@ -51,6 +52,7 @@ class GroupService implements IGroupService {
     @inject('IPoolRepository') private poolRepository: IPoolRepository,
     @inject('IUserRepository') private userRepository: IUserRepository,
     @inject(WebhookDispatcher) private webhookDispatcher: WebhookDispatcher,
+    @inject(Database) private db: Database,
   ) {}
 
   async createGroup(userId: string, data: CreateGroupDTO): Promise<GroupResponseDTO> {
@@ -308,32 +310,43 @@ class GroupService implements IGroupService {
         throw new ResourceNotFoundException('Group not found.');
       }
 
+      const isLeaving = adminId === targetUserId;
       const admin = await this.groupRepository.getMember(groupId, adminId);
-      if (!admin || admin.role !== 'admin') {
+      if (!isLeaving && admin?.role !== 'admin') {
         logger.warn(`User ${adminId} is not an admin of group ${groupId} — remove member denied`);
         throw new ForbiddenException('Only admins can remove members.');
       }
 
-      const target = await this.groupRepository.getMember(groupId, targetUserId);
-      if (!target) {
-        logger.warn(`Member ${targetUserId} not found in group ${groupId}`);
-        throw new ResourceNotFoundException('Member not found in group.');
-      }
-
-      if (target.role === 'admin') {
-        const adminCount = await this.groupRepository.getAdminCount(groupId);
-        if (adminCount <= 1) {
-          logger.warn(`Cannot remove last admin ${targetUserId} from group ${groupId}`);
-          throw new ForbiddenException('Cannot remove the last admin from the group.');
+      // Locked, so a new expense can't slip in between the check and them going
+      await this.db.transaction(async () => {
+        await this.poolRepository.lockGroup(groupId);
+        const target = await this.groupRepository.getMember(groupId, targetUserId);
+        if (!target) {
+          logger.warn(`Member ${targetUserId} not found in group ${groupId}`);
+          throw new ResourceNotFoundException('Member not found in group.');
         }
-      }
 
-      const nets = await this.expenseRepository.getNetBalances({ groupId });
-      if (Math.abs(nets.get(targetUserId) ?? 0) > ROUNDING_TOLERANCE) {
-        throw new BadRequestException('You can only remove someone once they’re even.');
-      }
+        const nets = await this.expenseRepository.getNetBalances({ groupId });
+        if (Math.abs(nets.get(targetUserId) ?? 0) > ROUNDING_TOLERANCE) {
+          throw new BadRequestException(
+            isLeaving
+              ? 'You can leave once you’re even.'
+              : 'You can only remove someone once they’re even.',
+          );
+        }
 
-      await this.groupRepository.removeMember(groupId, targetUserId);
+        // Someone always has to be able to run the group
+        if (target.role === 'admin' && (await this.groupRepository.getAdminCount(groupId)) <= 1) {
+          const next = await this.groupRepository.longestMember(groupId, targetUserId);
+          if (!next) {
+            throw new BadRequestException('You’re the only one here. Delete the group instead.');
+          }
+          await this.groupRepository.updateMemberRole(groupId, next, 'admin');
+        }
+
+        await this.expenseRepository.stopBillsPaidBy(targetUserId, groupId);
+        await this.groupRepository.removeMember(groupId, targetUserId);
+      });
 
       this.webhookDispatcher.dispatch(groupId, 'member.removed', {
         group_id: groupId,

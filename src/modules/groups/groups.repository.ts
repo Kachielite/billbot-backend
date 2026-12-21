@@ -1,5 +1,5 @@
 import { inject, injectable } from 'tsyringe';
-import { eq, and, count, sql, inArray, desc } from 'drizzle-orm';
+import { eq, and, asc, count, sql, inArray, desc, ne } from 'drizzle-orm';
 import Database from '@/common/lib/database';
 import { GroupSchema, GroupMemberSchema } from './groups.schema';
 import { UserSchema } from '@/modules/users/users.schema';
@@ -36,6 +36,8 @@ export interface IGroupRepository {
   /** Also takes them out of the group's tabs, so future bills are not split with them. */
   removeMember(groupId: string, userId: string): Promise<void>;
   getMember(groupId: string, userId: string): Promise<IGroupMember | null>;
+  /** Whoever has been in the group longest, apart from one person. */
+  longestMember(groupId: string, exceptId: string): Promise<string | null>;
   updateMemberRole(groupId: string, userId: string, role: string): Promise<IGroupMember>;
   getAdminCount(groupId: string): Promise<number>;
   getMembersForGroups(groupIds: string[]): Promise<Map<string, IGroupDetail['members']>>;
@@ -178,6 +180,16 @@ class GroupRepositoryImpl implements IGroupRepository {
       .where(and(eq(GroupMemberSchema.groupId, groupId), eq(GroupMemberSchema.userId, userId)))
       .limit(1);
     return (rows[0] as unknown as IGroupMember) ?? null;
+  }
+
+  async longestMember(groupId: string, exceptId: string): Promise<string | null> {
+    const [row] = await this.db.client
+      .select({ id: GroupMemberSchema.userId })
+      .from(GroupMemberSchema)
+      .where(and(eq(GroupMemberSchema.groupId, groupId), ne(GroupMemberSchema.userId, exceptId)))
+      .orderBy(asc(GroupMemberSchema.joinedAt))
+      .limit(1);
+    return row?.id ?? null;
   }
 
   async updateMemberRole(groupId: string, userId: string, role: string): Promise<IGroupMember> {

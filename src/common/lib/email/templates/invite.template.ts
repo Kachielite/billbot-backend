@@ -1,5 +1,3 @@
-import { CONSTANTS } from '@/common/configuration/constants';
-
 export interface InviteEmailData {
   inviterName: string;
   groupName: string;
@@ -10,7 +8,7 @@ export interface InviteEmailData {
 
 export function buildInviteEmail(data: InviteEmailData): { subject: string; html: string } {
   const subject = `${data.inviterName} invited you to join ${data.groupName} on All Even`;
-  const logoUrl = `${CONSTANTS.APP_BASE_URL}/logo.png`;
+  const logoUrl = 'https://alleven.one-centre.com/img/icon.png';
 
   const html = `<!DOCTYPE html>
 <html lang="en">

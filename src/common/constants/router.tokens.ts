@@ -13,5 +13,6 @@ export const ROUTER_TOKENS = {
   NOTIFICATIONS: Symbol.for('NotificationsRouter'),
   USERS_SUMMARY: Symbol.for('UsersSummaryRouter'),
   GROUPS_SUMMARY: Symbol.for('GroupsSummaryRouter'),
+  SAFETY: Symbol.for('SafetyRouter'),
   POOLS_SUMMARY: Symbol.for('PoolsSummaryRouter'),
 };
